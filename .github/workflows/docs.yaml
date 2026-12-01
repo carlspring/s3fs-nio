@@ -68,7 +68,7 @@ jobs:
           is_fork=${{ github.event.pull_request.head.repo.fork == true }}
           [[ "$is_master" == "true" && "$is_fork" == "false" ]] && args=" --prod "
           netlify deploy --no-build -d site/ $args | tee build.log
-          url=$(grep -iE "website(.+)url" build.log | cut -f 2- -d":" | xargs || true)
+          url=$(grep -m1 -E "^(Production|Draft) URL:" build.log | sed -E 's/.*<(.*)>.*/\1/' || true)
           echo "Url: $url"
           echo "url=$url" >> $GITHUB_OUTPUT
 

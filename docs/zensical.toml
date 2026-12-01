@@ -95,21 +95,24 @@ repo = "fontawesome/brands/github"
 text = "Roboto"
 code = "Roboto Mono"
 
-# Dark mode is the default: the first palette entry is used unless the reader
-# has toggled to light mode.
+# Follow the reader's OS light/dark preference until they use the toggle.
+# Keep light first and dark second: the reader's choice is stored in
+# localStorage by position, and the previous MkDocs site used this order.
 [[project.theme.palette]]
-scheme = "slate"
-primary = "indigo"
-accent = "indigo"
-toggle.icon = "material/toggle-switch-off-outline"
-toggle.name = "Switch to light mode"
-
-[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
 scheme = "default"
 primary = "indigo"
 accent = "indigo"
 toggle.icon = "material/toggle-switch"
 toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/toggle-switch-off-outline"
+toggle.name = "Switch to light mode"
 
 [project.markdown_extensions]
 abbr = {}
