@@ -1,6 +1,6 @@
 # Building the code
 
-!!! tip "Before continuing, please make sure you've read the [Getting Started](./getting-started.md) section."
+!!! tip "Before continuing, please make sure you've read the [Getting Started](../index.md) section."
 
 Running the commands below should be enough to end with a successful build:
 

@@ -62,12 +62,13 @@ jobs:
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
-          npm install -g netlify
+          set -o pipefail
+          npm install -g netlify-cli
           is_master=${{ env.branch_name == 'master' }}
           is_fork=${{ github.event.pull_request.head.repo.fork == true }}
           [[ "$is_master" == "true" && "$is_fork" == "false" ]] && args=" --prod "
           netlify deploy -d site/ $args | tee build.log
-          url=$(cat build.log | grep -iE  "website(.+)url" | cut -f 2- -d":" | xargs)
+          url=$(grep -iE "website(.+)url" build.log | cut -f 2- -d":" | xargs || true)
           echo "Url: $url"
           echo "url=$url" >> $GITHUB_OUTPUT
 
