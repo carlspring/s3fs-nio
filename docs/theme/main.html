@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {#-
+    Dark mode is the default (see the palette in zensical.toml).
+
+    The theme stores the reader's light/dark choice in localStorage by
+    palette position. The previous MkDocs site listed light first and dark
+    second, and saved its entry on every visit, so its saved positions are
+    inverted on this site. Those entries can be recognised by their
+    prefers-color-scheme media query (this site's entries use "none").
+    Drop them so returning visitors get the dark default.
+
+    This must run before the theme reads "__palette", which happens at the
+    start of <body>.
+  -#}
+  <script>
+    try {
+      var palette = __md_get("__palette")
+      if (palette && palette.color && palette.color.media &&
+          palette.color.media.indexOf("prefers-color-scheme") !== -1)
+        localStorage.removeItem(__md_scope.pathname + ".__palette")
+    } catch (e) {}
+  </script>
+{% endblock %}
