@@ -136,6 +136,10 @@ jobs:
           S3FS_REGION: ${{ secrets.S3FS_REGION }}
           S3FS_PROTOCOL: "https"
           WITH_SIGNATURE: ${{ fromJSON(steps.deploy_check.outputs.result).is_deployable }}
+          # On Windows, Git Bash rewrites values that look like POSIX paths (e.g. a bucket name starting with `/`
+          # becomes `C:/Program Files/Git/...`) before starting Windows programs such as Java. Disable that.
+          MSYS_NO_PATHCONV: "1"
+          MSYS2_ENV_CONV_EXCL: "S3FS_"
         shell: bash
         run: |
           args=()
