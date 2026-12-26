@@ -93,12 +93,10 @@ public class S3Iterator
     {
         if (cursor == size && current.isTruncated())
         {
-            ListObjectsV2Request request = ListObjectsV2Request.builder()
-                                                               .bucket(fileStore.name())
-                                                               .prefix(key)
-                                                               .fetchOwner(true)
-                                                               .continuationToken(current.nextContinuationToken())
-                                                               .build();
+            ListObjectsV2Request request = buildRequest(fileStore.name(), key, incremental, null)
+                    .toBuilder()
+                    .continuationToken(current.nextContinuationToken())
+                    .build();
 
             this.current = fileSystem.getClient().listObjectsV2(request);
 
