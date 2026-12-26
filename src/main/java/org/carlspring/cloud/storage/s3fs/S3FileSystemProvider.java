@@ -878,7 +878,7 @@ public class S3FileSystemProvider
 
         if (!exists(s3Path))
         {
-            throw new NoSuchFileException(toString());
+            throw new NoSuchFileException(s3Path.toString());
         }
 
         if (modes.length > 0)
