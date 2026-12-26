@@ -397,6 +397,16 @@ public class S3ClientMock
         List<DeletedObject> deletedObjects = new ArrayList<>();
         List<ObjectIdentifier> toDeleteIdentifiers = deleteObjectsRequest.delete().objects();
 
+        // Mirror real S3: DeleteObjects accepts at most 1000 keys per request.
+        if (toDeleteIdentifiers.size() > 1000)
+        {
+            throw S3Exception.builder()
+                             .statusCode(400)
+                             .message("MalformedXML: DeleteObjects request contained " + toDeleteIdentifiers.size() +
+                                      " keys (max 1000)")
+                             .build();
+        }
+
         toDeleteIdentifiers.forEach(toDelete -> {
 
             String toDeleteKey = toDelete.key();
@@ -442,6 +452,12 @@ public class S3ClientMock
                 }
             }
         });
+
+        // Mirror real S3: in quiet mode only errors are returned, not the deleted keys.
+        if (Boolean.TRUE.equals(deleteObjectsRequest.delete().quiet()))
+        {
+            return DeleteObjectsResponse.builder().build();
+        }
 
         return DeleteObjectsResponse.builder().deleted(deletedObjects).build();
     }
