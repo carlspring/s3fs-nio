@@ -26,4 +26,4 @@ reviewed by others and merged.
 !!! info "Pull requests from forks"
     For security reasons, builds of pull requests from forks have no access to the repository's secrets, so they only
     run the unit tests. The integration tests (which need real S3 credentials) are run by a maintainer, after reviewing
-    the changes, by commenting `/integration-test <commit SHA>` on the pull request.
+    the changes, by commenting `/integration-tests <commit SHA>` on the pull request.
