@@ -1,7 +1,8 @@
 name: Build docs
 on:
-  # Build PRs 
-  pull_request_target:
+  # Build PRs. Uses `pull_request` (not `pull_request_target`) so untrusted PR code never runs with
+  # access to repository secrets. PRs from forks only build the docs; the Netlify preview is skipped.
+  pull_request:
     types: [ opened, synchronize, reopened ]
     paths:
       - 'docs/**'
@@ -20,11 +21,12 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: read
   statuses: write
 
 env:
   REPOSITORY: ${{ github.repository }}
-  IS_FORK: ${{ github.event.pull_request.head.repo.full_name != vars.CURRENT_REPO || github.repository != vars.CURRENT_REPO }}
+  IS_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
   IS_PR: ${{ github.event_name == 'pull_request' }}
   EVENT_NAME: ${{ toJSON(github.event_name) }}
   # format: username:branch
@@ -33,23 +35,17 @@ env:
 
 jobs:
   docs:
-    environment: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != vars.CURRENT_REPO && 'external-collaborators' || '' }}
     runs-on: ubuntu-latest
     steps:
 
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Get current branch name
         id: get_branch
-        run: |
-          if [ "${{ github.event_name }}" == "pull_request_target" ]; then
-            echo "branch_name=${{ github.event.pull_request.head.ref }}" >> $GITHUB_ENV
-          else
-            echo "branch_name=${GITHUB_REF#refs/heads/}" >> $GITHUB_ENV
-          fi
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+        run: echo "branch_name=$BRANCH_NAME" >> $GITHUB_ENV
 
       - name: Build docs
         working-directory: docs
@@ -58,14 +54,16 @@ jobs:
       - name: Publish
         working-directory: docs
         id: publish
+        # Secrets are not available to PRs from forks.
+        if: ${{ env.IS_FORK != 'true' }}
         env:
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
         run: |
           set -o pipefail
           npm install -g netlify-cli
-          is_master=${{ env.branch_name == 'master' }}
-          is_fork=${{ github.event.pull_request.head.repo.fork == true }}
+          is_master=${{ env.branch_name == 'master' && github.event_name != 'pull_request' }}
+          is_fork=${{ env.IS_FORK }}
           [[ "$is_master" == "true" && "$is_fork" == "false" ]] && args=" --prod "
           netlify deploy --no-build -d site/ $args | tee build.log
           url=$(grep -m1 -E "^(Production|Draft) URL:" build.log | sed -E 's/.*<(.*)>.*/\1/' || true)
@@ -74,11 +72,12 @@ jobs:
 
       - name: Post job result
         uses: Sibz/github-status-action@v1
-        if: always()
+        # The GITHUB_TOKEN is read-only for PRs from forks, so a status cannot be posted for them.
+        if: ${{ always() && env.IS_FORK != 'true' }}
         with:
           authToken: ${{ secrets.GITHUB_TOKEN }}
           context: Build docs / docs / netlify preview
-          repository: ${{ vars.CURRENT_REPO }}
+          repository: ${{ github.repository }}
           state: ${{ job.status }}
           sha: ${{ github.event.pull_request.head.sha || github.sha }}
           target_url: ${{ steps.publish.outputs.url }}

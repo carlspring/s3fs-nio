@@ -14,7 +14,6 @@
 * Be professional
 * Review your own work after creating a pull and try to resolve any:
   * Build failures
-  * Code issues reported by Sonar (unless these are false-positives)
   * Code indentation issues
   * Other issues you spot with your code
 * When you open a new pull request:
