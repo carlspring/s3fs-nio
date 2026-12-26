@@ -1,0 +1,118 @@
+on:
+  repository_dispatch:
+    types: [ integration-tests-command ]
+
+# Runs the integration tests (which need the S3 credentials) for a pull request, typically one from a fork, whose
+# regular `Build and test` run cannot access secrets.
+#
+# Usage (maintainers only, see command-dispatcher.yaml): comment `/integration-tests <full commit SHA>` on the PR.
+#
+# The SHA is required on purpose: it pins the run to the exact commit the maintainer reviewed. The command is rejected
+# if the SHA is not the PR's current head commit, and only that commit is checked out, so code pushed after the review
+# never runs with access to the secrets.
+
+name: command-integration-tests
+run-name: Integration tests for PR-${{ github.event.client_payload.github.payload.issue.number }}@${{ github.event.client_payload.slash_command.args.unnamed.arg1 }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.validate.outputs.sha }}
+    steps:
+      - name: Validate the requested commit
+        id: validate
+        env:
+          REQUESTED_SHA: ${{ github.event.client_payload.slash_command.args.unnamed.arg1 }}
+          HEAD_SHA: ${{ github.event.client_payload.pull_request.head.sha }}
+        run: |
+          if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Usage: /integration-tests <full 40 character commit SHA> (got '$REQUESTED_SHA')."
+            exit 1
+          fi
+          if [[ "$REQUESTED_SHA" != "$HEAD_SHA" ]]; then
+            echo "::error::$REQUESTED_SHA is not the head of the pull request ($HEAD_SHA). Review the latest changes and try again."
+            exit 1
+          fi
+          echo "sha=$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
+
+  integration-tests:
+    needs: validate
+    runs-on: ubuntu-latest
+    # This job runs untrusted (but reviewed) code with access to the S3 secrets, so its token stays read-only.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 11
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: wrapper
+          # This runs in the context of the default branch: never let PR code write to its cache.
+          cache-read-only: true
+
+      - name: Run integration tests
+        env:
+          S3FS_BUCKET_NAME: ${{ secrets.S3FS_BUCKET_NAME }}
+          S3FS_ACCESS_KEY: ${{ secrets.S3FS_ACCESS_KEY }}
+          S3FS_SECRET_KEY: ${{ secrets.S3FS_SECRET_KEY }}
+          S3FS_REGION: ${{ secrets.S3FS_REGION }}
+          S3FS_PROTOCOL: "https"
+        run: ./gradlew testIntegration --warn --stacktrace
+
+  report:
+    needs: [ validate, integration-tests ]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Set commit status
+        if: ${{ needs.validate.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ needs.validate.outputs.sha }}
+          STATE: ${{ needs.integration-tests.result == 'success' && 'success' || 'failure' }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$STATE" \
+            -f context="Integration tests (/integration-tests)" \
+            -f description="Integration tests requested by a maintainer" \
+            -f target_url="$TARGET_URL"
+
+      - name: Add success reaction
+        if: ${{ needs.validate.result == 'success' && needs.integration-tests.result == 'success' }}
+        uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.event.client_payload.github.payload.repository.full_name }}
+          comment-id: ${{ github.event.client_payload.github.payload.comment.id }}
+          reaction-type: hooray
+
+      - name: Add failure response
+        if: ${{ needs.validate.result != 'success' || needs.integration-tests.result != 'success' }}
+        uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.event.client_payload.github.payload.repository.full_name }}
+          comment-id: ${{ github.event.client_payload.github.payload.comment.id }}
+          reaction-type: -1
+          body: |
+            > FAILURE: Integration tests did not pass (or the command was rejected). Check the [logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).

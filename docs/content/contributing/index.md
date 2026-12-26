@@ -43,7 +43,6 @@ Click the button which best fits your abilities for further guidance:
 <!--  Please keep the empty line above! -->
 [martint/s3fs]: https://github.com/martint/s3fs
 [Upplication/Amazon-S3-FileSystem-NIO2]: https://github.com/Upplication/Amazon-S3-FileSystem-NIO2
-[Sonarcloud]: https://sonarcloud.io/dashboard?id=org.carlspring.cloud.aws%3As3fs-nio
 
 [chat]: https://chat.carlspring.org/channel/s3fs-nio-community
 [issue tracker]: https://github.com/carlspring/s3fs-nio/issues?utf8=%E2%9C%93&q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22+label%3A%22good+first+issue%22

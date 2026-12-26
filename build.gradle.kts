@@ -10,7 +10,6 @@ plugins {
     `maven-publish`
     signing
     id("com.adarshr.test-logger") version "4.0.0"
-    id("org.sonarqube") version "7.6.0.18749"
 }
 
 allprojects {
@@ -129,33 +128,6 @@ configure<com.adarshr.gradle.testlogger.TestLoggerExtension> {
     logLevel = LogLevel.WARN
 }
 
-sonarqube {
-    properties {
-        property("sonar.host.url", "https://sonarcloud.io")
-        property("sonar.projectKey", "carlspring_s3fs-nio")
-        property("sonar.organization", "carlspring")
-        property("sonar.token", project.findProperty("s3fs.publish.sonar.token") ?: System.getenv("S3FS_PUBLISH_SONAR_TOKEN") ?: System.getenv("SONAR_TOKEN") as String)
-        property("sonar.java.target", java.targetCompatibility)
-
-        val junitReports = project.layout.buildDirectory.asFile.get().resolve("test-results")
-        property("sonar.junit.reportsPath", arrayListOf(junitReports.resolve("test"), junitReports.resolve("it-s3")).joinToString(","))
-
-        val branch = project.findProperty("s3fs.publish.sonar.branch") ?: System.getenv("S3FS_PUBLISH_SONAR_BRANCH")
-        val prNumber = project.findProperty("s3fs.publish.sonar.pr.number") ?: System.getenv("S3FS_PUBLISH_SONAR_PR_NUMBER")
-        val prBranch = project.findProperty("s3fs.publish.sonar.pr.branch") ?: System.getenv("S3FS_PUBLISH_SONAR_PR_BRANCH")
-        val prBase = project.findProperty("s3fs.publish.sonar.pr.base") ?: System.getenv("S3FS_PUBLISH_SONAR_PR_BASE")
-
-        if(branch != "") {
-            property("sonar.branch.name", branch)
-        } else if(prNumber != "") {
-            property("sonar.pullrequest.key", prNumber)
-            property("sonar.pullrequest.branch", prBranch)
-            property("sonar.pullrequest.base", prBase)
-        } else {
-            property("sonar.branch.name", "undefined-branch")
-        }
-    }
-}
 
 tasks {
 
@@ -203,14 +175,6 @@ tasks {
 
     named<Task>("testCodeCoverageReport") {
         group = "jacoco"
-    }
-
-    named<Task>("sonar") {
-        group = "sonar"
-    }
-
-    named<Task>("sonarqube") {
-        group = "sonar"
     }
 
     withType<Test> {
