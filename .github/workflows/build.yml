@@ -1,7 +1,9 @@
 name: Build and test
 on:
-  # Build PRs 
-  pull_request_target:
+  # Build PRs. Uses `pull_request` (not `pull_request_target`) so untrusted PR code never runs with
+  # access to repository secrets. PRs from forks run without secrets, so their integration tests are
+  # skipped; Dependabot PRs use the Dependabot secrets (Settings -> Secrets and variables -> Dependabot).
+  pull_request:
     types: [ opened, synchronize, reopened ]
     paths-ignore:
       - 'docs/**'
@@ -46,9 +48,11 @@ env:
   PR_HEAD_LABEL: ${{ toJSON(github.event.pull_request.head.label) }}
   PR_NUMBER: ${{ github.event.number }}
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
-    environment: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.fork == true && 'external-collaborators' || '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -63,9 +67,6 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: '0' # 0 because of sonar needs git blame.
 
       - name: Setup Java ${{ matrix.java }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -91,6 +92,8 @@ jobs:
       - name: Check if code is eligible for deploying snapshot version
         id: deploy_check
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
         with:
           script: |
             const fs = require('fs');  
@@ -102,7 +105,7 @@ jobs:
               "matrix": "${{ matrix.os }}",
               "jdk": "${{ matrix.java }}",
               "is_fork": "${{ env.IS_FORK }}",
-              "branch" : "${{ github.head_ref || github.ref_name }}"
+              "branch" : process.env.BRANCH_NAME
             }
 
             const is_deployable = data.matrix == "ubuntu-latest" && data.jdk == "11" && data.is_fork == "false" && data.branch == "master" && data.is_snapshot == true
@@ -132,20 +135,16 @@ jobs:
           S3FS_SECRET_KEY: ${{ secrets.S3FS_SECRET_KEY }}
           S3FS_REGION: ${{ secrets.S3FS_REGION }}
           S3FS_PROTOCOL: "https"
-        run: ./gradlew build jacocoTestReport -PwithSignature=${{ fromJSON(steps.deploy_check.outputs.result).is_deployable }} --warn --stacktrace --scan
+          WITH_SIGNATURE: ${{ fromJSON(steps.deploy_check.outputs.result).is_deployable }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$IS_FORK" == "true" ]]; then
+            echo "::warning::PRs from forks have no access to the S3 credentials - skipping integration tests."
+            args+=(-x testIntegration)
+          fi
+          ./gradlew build jacocoTestReport -PwithSignature="$WITH_SIGNATURE" "${args[@]}" --warn --stacktrace --scan
 
-      - name: Publish code analysis to Sonarcloud
-        # [WARNING] The version of Java (11.0.21) you have used to run this analysis is deprecated and we will stop accepting it soon. Please update to at least Java 17.
-        if: ${{ matrix.os == 'ubuntu-latest' && matrix.java == '21' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          S3FS_PUBLISH_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          S3FS_PUBLISH_SONAR_BRANCH: ${{ github.event_name == 'pull_request_target' && '' || github.head_ref || github.ref_name }}
-          S3FS_PUBLISH_SONAR_PR_NUMBER: ${{ env.PR_NUMBER }}
-          S3FS_PUBLISH_SONAR_PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          S3FS_PUBLISH_SONAR_PR_BASE: ${{ github.event.pull_request.base.ref }}
-        run: ./gradlew sonar
-        continue-on-error: true
 
       - name: Check file signature
         if: ${{ fromJSON(steps.deploy_check.outputs.result).is_deployable == 'true' }}

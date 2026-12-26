@@ -1,4 +1,4 @@
-{! ../../README.md [ln:19-47] !} 
+{! ../../README.md [ln:14-42] !} 
   
 ## Installation
 
