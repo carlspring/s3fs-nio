@@ -3,6 +3,7 @@ package org.carlspring.cloud.storage.s3fs;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributeView;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
@@ -109,7 +110,20 @@ public class S3FileSystemProvider
                                                                         SIGNER_OVERRIDE,
                                                                         PATH_STYLE_ACCESS);
 
+    /**
+     * Maximum number of keys accepted by a single S3 DeleteObjects request.
+     */
     private static final int MAX_OBJECT_PER_REQUEST = 1000;
+
+    /**
+     * Every path is deleted as two keys (`key` and `key/`), so a request can hold at most half as many paths.
+     */
+    private static final int MAX_PATHS_PER_DELETE_REQUEST = MAX_OBJECT_PER_REQUEST / 2;
+
+    /**
+     * Maximum number of failed keys listed in the exception message when a delete partially fails.
+     */
+    private static final int MAX_REPORTED_DELETE_ERRORS = 10;
 
     private static final Logger LOGGER = LoggerFactory.getLogger(S3FileSystemProvider.class);
 
@@ -660,87 +674,103 @@ public class S3FileSystemProvider
         final S3Client client = rootPath.getFileSystem().getClient();
         final String bucketName = rootPath.getBucketName();
 
-        LinkedList<Deque<S3Path>> s3Paths = getPathsByBatch(rootPath);
+        final List<S3Path> paths = new ArrayList<>();
+        visitAllFiles(rootPath, paths);
 
-        for (Deque<S3Path> batch : s3Paths)
+        // visitAllFiles collects parents before their children - reverse the whole list, so that the deepest
+        // entries are deleted first (across all batches) and directories are deleted last.
+        Collections.reverse(paths);
+
+        for (List<S3Path> batch : Lists.partition(paths, MAX_PATHS_PER_DELETE_REQUEST))
         {
             deleteBatch(client, batch, bucketName);
         }
     }
 
     private void deleteBatch(S3Client client,
-                             Deque<S3Path> batch,
+                             List<S3Path> batch,
                              String bucketName)
             throws IOException
     {
-
-        // Create a combined list of ObjectIdentifiers in one loop
-        List<ObjectIdentifier> objectIdentifiers = new ArrayList<>(batch.size() * 2);
-
-        for (S3Path s3Path : batch) {
-            // The original key
+        // Each path is deleted both as `key` and as `key/` (directory marker), so the batch must not contain more
+        // than MAX_PATHS_PER_DELETE_REQUEST paths to stay within the S3 limit of MAX_OBJECT_PER_REQUEST keys.
+        final List<ObjectIdentifier> objectIdentifiers = new ArrayList<>(batch.size() * 2);
+        for (S3Path s3Path : batch)
+        {
             objectIdentifiers.add(ObjectIdentifier.builder().key(s3Path.getKey()).build());
-            // The key with '/' appended
             objectIdentifiers.add(ObjectIdentifier.builder().key(s3Path.getKey() + '/').build());
         }
 
-        // Create the multi-object delete request with both sets of keys
-        DeleteObjectsRequest multiObjectDeleteRequest = DeleteObjectsRequest.builder()
-                                                                            .bucket(bucketName)
-                                                                            .delete(Delete.builder()
-                                                                                          .objects(objectIdentifiers)
-                                                                                          .build())
-                                                                            .build();
+        final DeleteObjectsRequest multiObjectDeleteRequest = DeleteObjectsRequest.builder()
+                                                                                  .bucket(bucketName)
+                                                                                  .delete(Delete.builder()
+                                                                                                .objects(objectIdentifiers)
+                                                                                                // Only report errors, not every deleted key.
+                                                                                                .quiet(true)
+                                                                                                .build())
+                                                                                  .build();
 
-        // Try to delete all objects at once
-        try {
-            client.deleteObjects(multiObjectDeleteRequest);
-            for (S3Path path : batch) {
-                path.getFileAttributesCache().invalidate(path);
-            }
-        } catch (SdkException e) {
+        final DeleteObjectsResponse response;
+        try
+        {
+            response = client.deleteObjects(multiObjectDeleteRequest);
+        }
+        catch (SdkException e)
+        {
             throw new IOException(e);
         }
-    }
-
-    private LinkedList<Deque<S3Path>> getPathsByBatch(S3Path path)
-            throws IOException
-    {
-        LinkedList<S3Path> allPaths = new LinkedList<>();
-        visitAllFiles(path, allPaths);
-
-        return splitByBatchWithOrder(allPaths, MAX_OBJECT_PER_REQUEST);
-    }
-
-    private <T> LinkedList<Deque<T>> splitByBatchWithOrder(List<T> list,
-                                                           int maxSize)
-    {
-        LinkedList<Deque<T>> pathsByBatch = new LinkedList<>();
-
-        if (!list.isEmpty())
+        finally
         {
-            Deque<T> deque = new ArrayDeque<>();
-            for (T t : list)
+            for (S3Path s3Path : batch)
             {
-                if (deque.size() < maxSize)
-                {
-                    deque.push(t);
-                }
-                else
-                {
-                    pathsByBatch.add(deque);
-                    deque = new ArrayDeque<>();
-                }
+                s3Path.getFileAttributesCache().invalidate(s3Path);
             }
-            pathsByBatch.add(deque); // add the last batch
-
         }
 
-        return pathsByBatch;
+        if (response != null && response.hasErrors() && !response.errors().isEmpty())
+        {
+            throw new IOException(buildDeleteErrorMessage(bucketName, response.errors()));
+        }
+    }
+
+    private String buildDeleteErrorMessage(String bucketName,
+                                           List<S3Error> errors)
+    {
+        final StringBuilder message = new StringBuilder();
+        message.append("Failed to delete ")
+               .append(errors.size())
+               .append(" object(s) from bucket '")
+               .append(bucketName)
+               .append("': ");
+
+        final int reported = Math.min(errors.size(), MAX_REPORTED_DELETE_ERRORS);
+        for (int i = 0; i < reported; i++)
+        {
+            final S3Error error = errors.get(i);
+            if (i > 0)
+            {
+                message.append(", ");
+            }
+            message.append(error.key())
+                   .append(" (")
+                   .append(error.code())
+                   .append(": ")
+                   .append(error.message())
+                   .append(')');
+        }
+
+        if (errors.size() > reported)
+        {
+            message.append(" ... and ")
+                   .append(errors.size() - reported)
+                   .append(" more");
+        }
+
+        return message.toString();
     }
 
     private void visitAllFiles(Path path,
-                               LinkedList<S3Path> paths)
+                               List<S3Path> paths)
             throws IOException
     {
         S3Path s3Path = toS3Path(path);
