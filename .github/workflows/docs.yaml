@@ -39,7 +39,7 @@ jobs:
     steps:
 
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Get current branch name
         id: get_branch
@@ -71,14 +71,15 @@ jobs:
           echo "url=$url" >> $GITHUB_OUTPUT
 
       - name: Post job result
-        uses: Sibz/github-status-action@v1
         # The GITHUB_TOKEN is read-only for PRs from forks, so a status cannot be posted for them.
         if: ${{ always() && env.IS_FORK != 'true' }}
-        with:
-          authToken: ${{ secrets.GITHUB_TOKEN }}
-          context: Build docs / docs / netlify preview
-          repository: ${{ github.repository }}
-          state: ${{ job.status }}
-          sha: ${{ github.event.pull_request.head.sha || github.sha }}
-          target_url: ${{ steps.publish.outputs.url }}
-
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+          TARGET_URL: ${{ steps.publish.outputs.url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$STATE" \
+            -f context="Build docs / docs / netlify preview" \
+            -f target_url="$TARGET_URL"
