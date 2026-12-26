@@ -17,6 +17,7 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -288,6 +289,40 @@ class S3IteratorTest
         assertIterator(iterator, filesNameExpected);
 
         verify(client, times(2)).listObjectsV2(any(ListObjectsV2Request.class));
+    }
+
+    @Test
+    void continuationRequestKeepsFirstRequestParameters()
+            throws IOException
+    {
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        MockBucket mockBucket = client.bucket("bucketE");
+
+        for (int i = 0; i < 1001; i++)
+        {
+            mockBucket.file(String.format("file-%04d", i));
+        }
+
+        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3Path path = s3FileSystem.getPath("/bucketE");
+        S3Iterator iterator = new S3Iterator(path);
+
+        while (iterator.hasNext())
+        {
+            iterator.next();
+        }
+
+        ArgumentCaptor<ListObjectsV2Request> requests = ArgumentCaptor.forClass(ListObjectsV2Request.class);
+        verify(client, times(2)).listObjectsV2(requests.capture());
+        ListObjectsV2Request first = requests.getAllValues().get(0);
+        ListObjectsV2Request continuation = requests.getAllValues().get(1);
+
+        assertEquals("/", first.delimiter());
+        assertEquals(first.delimiter(), continuation.delimiter());
+        assertEquals(first.prefix(), continuation.prefix());
+        assertEquals(first.fetchOwner(), continuation.fetchOwner());
+        assertEquals(first.bucket(), continuation.bucket());
+        assertNotNull(continuation.continuationToken());
     }
 
     @Test
