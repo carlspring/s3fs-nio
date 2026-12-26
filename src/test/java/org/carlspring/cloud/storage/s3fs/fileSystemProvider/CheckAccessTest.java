@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -94,10 +95,11 @@ class CheckAccessTest
         final Path file1 = createNewS3FileSystem().getPath(path);
 
         // We're expecting an exception here to be thrown
-        final Exception exception = assertThrows(NoSuchFileException.class,
-                                                 () -> s3fsProvider.checkAccess(file1, AccessMode.WRITE));
+        final NoSuchFileException exception = assertThrows(NoSuchFileException.class,
+                                                           () -> s3fsProvider.checkAccess(file1, AccessMode.WRITE));
 
         assertNotNull(exception);
+        assertEquals(file1.toString(), exception.getFile());
     }
 
 
