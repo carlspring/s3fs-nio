@@ -54,9 +54,10 @@ public class S3FileSystem
         this.properties = properties;
 
         int cacheTTL = Integer.parseInt(String.valueOf(properties.getOrDefault(S3Factory.CACHE_ATTRIBUTES_TTL, S3Factory.CACHE_ATTRIBUTES_TTL_DEFAULT)));
+        int negativeCacheTTL = Integer.parseInt(String.valueOf(properties.getOrDefault(S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL, S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT)));
         int cacheSize = Integer.parseInt(String.valueOf(properties.getOrDefault(S3Factory.CACHE_ATTRIBUTES_SIZE, S3Factory.CACHE_ATTRIBUTES_SIZE_DEFAULT)));
 
-        this.fileAttributesCache = new S3FileAttributesCache(cacheTTL, cacheSize);
+        this.fileAttributesCache = new S3FileAttributesCache(cacheTTL, negativeCacheTTL, cacheSize);
     }
 
     public S3FileSystem(final S3FileSystemProvider provider,

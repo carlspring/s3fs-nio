@@ -10,6 +10,7 @@ A complete list of environment variables which can be set to configure the clien
 | s3fs.secret.key                     | none    | <small>AWS secret access key, used to authenticate the user interacting with AWS</small>                                |
 | s3fs.request.metric.collector.class | TODO    | <small>Fully-qualified class name to instantiate an AWS SDK request/response metric collector</small>                   |
 | s3fs.cache.attributes.ttl           | `60000` | <small>TTL for the cached file attributes (in millis)</small>                                                           | 
+| s3fs.cache.attributes.negative.ttl  | `1000`  | <small>TTL for cached "does not exist" results (in millis); `0` disables caching them. See [below](#attributes-cache)</small> |
 | s3fs.cache.attributes.size          | `30000` | <small>Total size of cached file attributes</small>                                                                     |
 | s3fs.connection.timeout             | TODO    | <small>Timeout (in milliseconds) for establishing a connection to a remote service</small>                              |
 | s3fs.max.connections                | TODO    | <small>Maximum number of connections allowed in a connection pool</small>                                               |
@@ -31,3 +32,19 @@ A complete list of environment variables which can be set to configure the clien
 | s3fs.signer.override                | TODO    | <small>Fully-qualified class name to define the signer that should be used when authenticating with AWS</small>         |
 | s3fs.path.style.access              | TODO    | <small>Boolean that indicates whether the client uses path-style access for all requests</small>                        |
 | s3fs.request.header.cache-control   | blank   | <small>Configures the `cacheControl` on request builders (i.e. `CopyObjectRequest`, `PutObjectRequest`, etc)            | 
+
+## Attributes cache
+
+Each `S3FileSystem` instance keeps its own in-memory cache of file attributes, so that repeated calls such as
+`Files.exists()` or `Files.readAttributes()` don't each send a request to S3. The cache is not shared between
+`S3FileSystem` instances, processes or nodes, and only sees changes made through its own instance:
+
+* Attributes of existing objects are cached for `s3fs.cache.attributes.ttl`. Changes to, or deletions of, those objects
+  made elsewhere may not be visible for up to that long.
+* The fact that a path does *not* exist is cached for the much shorter `s3fs.cache.attributes.negative.ttl`, so objects
+  created elsewhere become visible within that time. Set it to `0` to never cache such results.
+
+A value of `0` disables caching for the corresponding kind of result. Negative values are treated the same as `0`.
+
+In multi-node setups, lower these values if other nodes' writes need to be seen sooner, at the cost of more requests
+to S3.

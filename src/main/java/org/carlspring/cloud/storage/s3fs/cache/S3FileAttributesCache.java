@@ -3,7 +3,9 @@ package org.carlspring.cloud.storage.s3fs.cache;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.RemovalCause;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.github.benmanes.caffeine.cache.stats.CacheStats;
+import org.carlspring.cloud.storage.s3fs.S3Factory;
 import org.carlspring.cloud.storage.s3fs.S3ObjectId;
 import org.carlspring.cloud.storage.s3fs.S3Path;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
@@ -32,13 +34,65 @@ public class S3FileAttributesCache
     // which could cause problems.
     private volatile Cache<String, Optional<S3BasicFileAttributes>> cache;
 
+    private final int cacheTTL;
+
+    private final int negativeCacheTTL;
+
     /**
+     * Uses {@link S3Factory#CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT} (capped at {@code cacheTTL}) as the TTL for
+     * non-existent paths.
+     *
      * @param cacheTTL  TTL in milliseconds
      * @param cacheSize Total cache size.
      */
     public S3FileAttributesCache(int cacheTTL, int cacheSize)
     {
-        this.cache = cacheBuilder(cacheTTL, cacheSize).build();
+        this(cacheTTL, Math.min(S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT, cacheTTL), cacheSize);
+    }
+
+    /**
+     * @param cacheTTL         TTL in milliseconds for existing paths.
+     * @param negativeCacheTTL TTL in milliseconds for non-existent paths ({@code 0} disables caching them).
+     * @param cacheSize        Total cache size.
+     */
+    public S3FileAttributesCache(int cacheTTL, int negativeCacheTTL, int cacheSize)
+    {
+        this(cacheTTL, negativeCacheTTL, cacheSize, null);
+    }
+
+    /**
+     * Allows tests to control the time source of the cache.
+     *
+     * @param ticker the time source to use, or {@code null} for the system ticker.
+     */
+    S3FileAttributesCache(int cacheTTL, int negativeCacheTTL, int cacheSize, Ticker ticker)
+    {
+        this.cacheTTL = cacheTTL;
+        this.negativeCacheTTL = negativeCacheTTL;
+
+        Caffeine<String, Optional<S3BasicFileAttributes>> builder = cacheBuilder(cacheTTL, negativeCacheTTL, cacheSize);
+        if (ticker != null)
+        {
+            builder.ticker(ticker);
+        }
+
+        this.cache = builder.build();
+    }
+
+    /**
+     * @return TTL in milliseconds for cached attributes of existing paths.
+     */
+    public int getCacheTTL()
+    {
+        return cacheTTL;
+    }
+
+    /**
+     * @return TTL in milliseconds for cached non-existent paths.
+     */
+    public int getNegativeCacheTTL()
+    {
+        return negativeCacheTTL;
     }
 
     /**
@@ -246,10 +300,27 @@ public class S3FileAttributesCache
         return cache.stats();
     }
 
+    /**
+     * Uses {@link S3Factory#CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT} (capped at {@code cacheTTL}) as the TTL for
+     * non-existent paths.
+     */
     protected Caffeine<String, Optional<S3BasicFileAttributes>> cacheBuilder(int cacheTTL, int cacheSize)
     {
+        return cacheBuilder(cacheTTL, Math.min(S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT, cacheTTL), cacheSize);
+    }
+
+    /**
+     * @param cacheTTL         TTL in milliseconds for existing paths.
+     * @param negativeCacheTTL TTL in milliseconds for non-existent paths ({@code 0} disables caching them).
+     * @param cacheSize        Total cache size.
+     */
+    protected Caffeine<String, Optional<S3BasicFileAttributes>> cacheBuilder(int cacheTTL,
+                                                                             int negativeCacheTTL,
+                                                                             int cacheSize)
+    {
+        S3FileAttributesCachePolicy policy = new S3FileAttributesCachePolicy(cacheTTL, negativeCacheTTL);
         Caffeine<String, Optional<S3BasicFileAttributes>> builder = Caffeine.newBuilder()
-                                                                            .expireAfter(new S3FileAttributesCachePolicy(cacheTTL));
+                                                                            .expireAfter(policy);
 
         builder.maximumSize(cacheSize);
         builder.recordStats();
