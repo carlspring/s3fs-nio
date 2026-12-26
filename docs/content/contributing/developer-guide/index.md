@@ -121,7 +121,6 @@ The following properties can be set in your `~/.gradle/gradle.properties` file t
 | `s3fs.proxy.url`                 | `null`  | No                      | Allows you to specify a close proxy to be used to resolve artifact. |
 | `s3fs.publish.internal.release`  | `null`  | No                      | Allows internal testing.                                            |
 | `s3fs.publish.internal.snapshot` | `null`  | No                      | Allows internal testing.                                            |
-| `s3fs.publish.sonar.login`       | `null`  | Yes if building with CI | Required by the `sonar` plugin to publish reports to SonarQube.     |
 | `s3fs.publish.sonatype.user`     | `null`  | Yes, when publishing    | Maven Central User                                                  |
 | `s3fs.publish.sonatype.pass`     | `null`  | Yes, when publishing    | Maven Central Secret                                                |
 
