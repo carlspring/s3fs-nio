@@ -41,7 +41,7 @@ jobs:
                 "issue_type": "pull-request"
               },
               {
-                "command": "integration-test",
+                "command": "integration-tests",
                 "permission": "write",
                 "issue_type": "pull-request"
               },

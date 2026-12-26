@@ -1,17 +1,17 @@
 on:
   repository_dispatch:
-    types: [ integration-test-command ]
+    types: [ integration-tests-command ]
 
 # Runs the integration tests (which need the S3 credentials) for a pull request, typically one from a fork, whose
 # regular `Build and test` run cannot access secrets.
 #
-# Usage (maintainers only, see command-dispatcher.yaml): comment `/integration-test <full commit SHA>` on the PR.
+# Usage (maintainers only, see command-dispatcher.yaml): comment `/integration-tests <full commit SHA>` on the PR.
 #
 # The SHA is required on purpose: it pins the run to the exact commit the maintainer reviewed. The command is rejected
 # if the SHA is not the PR's current head commit, and only that commit is checked out, so code pushed after the review
 # never runs with access to the secrets.
 
-name: command-integration-test
+name: command-integration-tests
 run-name: Integration tests for PR-${{ github.event.client_payload.github.payload.issue.number }}@${{ github.event.client_payload.slash_command.args.unnamed.arg1 }}
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
           HEAD_SHA: ${{ github.event.client_payload.pull_request.head.sha }}
         run: |
           if [[ ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Usage: /integration-test <full 40 character commit SHA> (got '$REQUESTED_SHA')."
+            echo "::error::Usage: /integration-tests <full 40 character commit SHA> (got '$REQUESTED_SHA')."
             exit 1
           fi
           if [[ "$REQUESTED_SHA" != "$HEAD_SHA" ]]; then
@@ -39,7 +39,7 @@ jobs:
           fi
           echo "sha=$REQUESTED_SHA" >> "$GITHUB_OUTPUT"
 
-  integration-test:
+  integration-tests:
     needs: validate
     runs-on: ubuntu-latest
     # This job runs untrusted (but reviewed) code with access to the S3 secrets, so its token stays read-only.
@@ -75,7 +75,7 @@ jobs:
         run: ./gradlew testIntegration --warn --stacktrace
 
   report:
-    needs: [ validate, integration-test ]
+    needs: [ validate, integration-tests ]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
@@ -88,17 +88,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ needs.validate.outputs.sha }}
-          STATE: ${{ needs.integration-test.result == 'success' && 'success' || 'failure' }}
+          STATE: ${{ needs.integration-tests.result == 'success' && 'success' || 'failure' }}
           TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
             -f state="$STATE" \
-            -f context="Integration tests (/integration-test)" \
+            -f context="Integration tests (/integration-tests)" \
             -f description="Integration tests requested by a maintainer" \
             -f target_url="$TARGET_URL"
 
       - name: Add success reaction
-        if: ${{ needs.validate.result == 'success' && needs.integration-test.result == 'success' }}
+        if: ${{ needs.validate.result == 'success' && needs.integration-tests.result == 'success' }}
         uses: peter-evans/create-or-update-comment@v5
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -107,7 +107,7 @@ jobs:
           reaction-type: hooray
 
       - name: Add failure response
-        if: ${{ needs.validate.result != 'success' || needs.integration-test.result != 'success' }}
+        if: ${{ needs.validate.result != 'success' || needs.integration-tests.result != 'success' }}
         uses: peter-evans/create-or-update-comment@v5
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

@@ -29,5 +29,5 @@ jobs:
             > /merge-release  | Squash and merge release PR.
             > /update-release | Updates the changelog of a release PR.
             > /deploy-pr      | Deploys the PR as a snapshot version (i.e. `org.carlspring.cloud.aws:s3fs-nio:PR-${{ github.event.client_payload.github.payload.issue.number }}-SNAPSHOT` using ref `${{ github.event.client_payload.pull_request.head.sha }}`)
-            > /integration-test &lt;sha&gt; | Runs the integration tests (with the S3 secrets) on the given commit, which must be the PR's head. Use this for PRs from forks after reviewing the code; e.g. `/integration-test ${{ github.event.client_payload.pull_request.head.sha }}`
+            > /integration-tests &lt;sha&gt; | Runs the integration tests (with the S3 secrets) on the given commit, which must be the PR's head. Use this for PRs from forks after reviewing the code; e.g. `/integration-tests ${{ github.event.client_payload.pull_request.head.sha }}`
           reaction-type: hooray
