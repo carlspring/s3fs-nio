@@ -3,10 +3,9 @@ package org.carlspring.cloud.storage.s3fs;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
 
 import java.io.File;
-import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URL;
-import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.WatchEvent;
@@ -614,9 +613,30 @@ public class S3Path
                                     this,
                                     other);
 
-        String uriPath = decode(URI.create(encode(this.uri)).relativize(URI.create(encode(s3Path.uri))));
+        // compare normalized segments, so that "." and ".." in either path don't produce a wrong relative path
+        List<String> paths = ((S3Path) this.normalize()).uriToList();
+        List<String> otherPaths = ((S3Path) s3Path.normalize()).uriToList();
 
-        return new S3Path(fileSystem, uriPath);
+        int common = 0;
+        while (common < paths.size() && common < otherPaths.size() && paths.get(common).equals(otherPaths.get(common)))
+        {
+            common++;
+        }
+
+        List<String> relativePaths = Lists.newArrayList();
+        for (int i = common; i < paths.size(); i++)
+        {
+            relativePaths.add("..");
+        }
+        relativePaths.addAll(otherPaths.subList(common, otherPaths.size()));
+
+        String relativePath = Joiner.on(PATH_SEPARATOR).join(relativePaths);
+        if (!relativePath.isEmpty() && s3Path.uri.endsWith(PATH_SEPARATOR))
+        {
+            relativePath += PATH_SEPARATOR;
+        }
+
+        return new S3Path(fileSystem, relativePath);
     }
 
     /**
@@ -640,13 +660,13 @@ public class S3Path
     @Override
     public URI toUri()
     {
-        String encodedUri = encode(this.uri);
+        String encodedUri = encode(normalizeURI(this.uri));
         String builder = normalizeURI(encodedUri); // assuming path is relative.
 
         // when absolute path -- use full URI.
         if (this.isAbsolute())
         {
-            builder = "s3://" + normalizeURI(fileSystem.getKey() + PATH_SEPARATOR + getBucketName() + PATH_SEPARATOR + encodedUri);
+            builder = "s3://" + normalizeURI(fileSystem.getKey() + PATH_SEPARATOR + encode(getBucketName()) + PATH_SEPARATOR + encodedUri);
         }
 
         return URI.create(builder);
@@ -761,8 +781,8 @@ public class S3Path
     @Override
     public String toString()
     {
-        final String encodedUri = normalizeURI(encode(this.uri));
-        final String toStr = normalizeURI((isAbsolute() && fileStore != null ? PATH_SEPARATOR + getBucketName() + PATH_SEPARATOR : "") + encodedUri);
+        final String rawUri = normalizeURI(this.uri);
+        final String toStr = normalizeURI((isAbsolute() && fileStore != null ? PATH_SEPARATOR + getBucketName() + PATH_SEPARATOR : "") + rawUri);
         return toStr;
     }
 
@@ -798,36 +818,34 @@ public class S3Path
     }
 
     /**
-     * Encode special URI characters for path.
+     * Percent-encode a path for use in a {@link URI} (RFC 3986). The path is encoded as UTF-8 and every byte except
+     * the unreserved characters ({@code A-Z a-z 0-9 - . _ ~}) and the {@code /} separator is percent-encoded, so
+     * that the result never contains a query, fragment, scheme or user-info delimiter.
+     * {@link URI#getPath()} decodes it back to the original string.
      *
-     * @param uri String the uri path
-     * @return String
+     * @param path String the raw (not encoded) path
+     * @return String the encoded path
      */
-    private String encode(String uri)
+    private static String encode(String path)
     {
-        // remove special case URI starting with //
-        uri = uri.replace("//", "/");
-        uri = uri.replaceAll(" ", "%20");
-
-        return uri;
-    }
-
-    /**
-     * Decode uri special characters
-     *
-     * @param uri URI mandatory
-     * @return String decoded
-     */
-    private String decode(URI uri)
-    {
-        try
+        StringBuilder encoded = new StringBuilder(path.length());
+        for (byte b : path.getBytes(StandardCharsets.UTF_8))
         {
-            return URLDecoder.decode(uri.toString(), "UTF-8");
+            char c = (char) (b & 0xFF);
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+                c == '-' || c == '.' || c == '_' || c == '~' || c == '/')
+            {
+                encoded.append(c);
+            }
+            else
+            {
+                encoded.append('%')
+                       .append(Character.toUpperCase(Character.forDigit((c >> 4) & 0xF, 16)))
+                       .append(Character.toUpperCase(Character.forDigit(c & 0xF, 16)));
+            }
         }
-        catch (UnsupportedEncodingException e)
-        {
-            throw new IllegalStateException("Error decoding key: " + this.uri, e);
-        }
+
+        return encoded.toString();
     }
 
     public S3BasicFileAttributes getFileAttributes(Class<? extends BasicFileAttributes> type)
