@@ -25,13 +25,10 @@ import software.amazon.awssdk.utils.StringUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UnsupportedEncodingException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.SeekableByteChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.*;
 import java.nio.file.spi.FileSystemProvider;
@@ -832,10 +829,10 @@ public class S3FileSystemProvider
         String keyTarget = s3Target.getKey();
         final S3Client client = s3Source.getFileSystem().getClient();
 
-        final String encodedUrl = encodeUrl(bucketNameOrigin, keySource);
-
+        // The SDK encodes the bucket and key for the x-amz-copy-source header.
         final CopyObjectRequest request = CopyObjectRequest.builder()
-                                                           .copySource(encodedUrl)
+                                                           .sourceBucket(bucketNameOrigin)
+                                                           .sourceKey(keySource)
                                                            .cacheControl(s3Target.getFileSystem().getRequestHeaderCacheControlProperty())
                                                            .destinationBucket(bucketNameTarget)
                                                            .destinationKey(keyTarget)
@@ -845,22 +842,6 @@ public class S3FileSystemProvider
 
         s3Source.getFileAttributesCache().invalidate(s3Source);
         s3Source.getFileAttributesCache().invalidate(s3Target);
-    }
-
-    private String encodeUrl(final String bucketNameOrigin,
-                             final String keySource)
-            throws UnsupportedEncodingException
-    {
-        String encodedUrl;
-        try
-        {
-            encodedUrl = URLEncoder.encode(bucketNameOrigin + "/" + keySource, StandardCharsets.UTF_8.toString());
-        }
-        catch (final UnsupportedEncodingException e)
-        {
-            throw new UnsupportedEncodingException("URL could not be encoded: " + e.getMessage());
-        }
-        return encodedUrl;
     }
 
     @Override
