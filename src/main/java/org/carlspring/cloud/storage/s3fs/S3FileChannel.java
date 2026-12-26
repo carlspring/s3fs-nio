@@ -90,14 +90,13 @@ public class S3FileChannel
                          final Map<String, String> properties)
             throws IOException
     {
-        openCloseLock.lock();
-
         this.path = path;
         this.options = Collections.unmodifiableSet(new HashSet<>(options));
         String headerCacheControlProperty = path.getFileSystem().getRequestHeaderCacheControlProperty();
         boolean exists = path.getFileSystem().provider().exists(path);
         boolean removeTempFile = false;
 
+        openCloseLock.lock();
         try
         {
             if (!isOpen())
