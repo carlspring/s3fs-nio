@@ -44,6 +44,18 @@ public class S3Iterator
 
     private final Set<S3Path> addedVirtualDirectories = Sets.newHashSet();
 
+    /**
+     * Paths already returned (or queued to be returned) in non-incremental mode, across all pages,
+     * so that each immediate child is emitted exactly once.
+     */
+    private final Set<S3Path> emittedPaths = Sets.newHashSet();
+
+    /**
+     * The request used for the first page. Continuation requests are derived from it, so that the
+     * prefix, delimiter and maxKeys stay identical on every page.
+     */
+    private final ListObjectsV2Request originalRequest;
+
     private ListObjectsV2Response current;
 
     private int cursor; // index of next element to return
@@ -70,13 +82,12 @@ public class S3Iterator
 
     public S3Iterator(S3FileStore fileStore, String key, boolean incremental)
     {
-        final ListObjectsV2Request listObjectsV2Request = buildRequest(fileStore.name(), key, incremental);
-
+        this.originalRequest = buildRequest(fileStore.name(), key, incremental);
         this.fileStore = fileStore;
         this.fileSystem = fileStore.getFileSystem();
         this.fileAttributesCache = fileSystem.getFileAttributesCache();
         this.key = key;
-        this.current = fileSystem.getClient().listObjectsV2(listObjectsV2Request);
+        this.current = fileSystem.getClient().listObjectsV2(originalRequest);
         this.incremental = incremental;
 
         loadObjects();
@@ -85,25 +96,15 @@ public class S3Iterator
     @Override
     public boolean hasNext()
     {
-        return cursor != size || current.isTruncated();
+        fetchNextPagesIfNeeded();
+
+        return cursor != size;
     }
 
     @Override
     public S3Path next()
     {
-        if (cursor == size && current.isTruncated())
-        {
-            ListObjectsV2Request request = ListObjectsV2Request.builder()
-                                                               .bucket(fileStore.name())
-                                                               .prefix(key)
-                                                               .fetchOwner(true)
-                                                               .continuationToken(current.nextContinuationToken())
-                                                               .build();
-
-            this.current = fileSystem.getClient().listObjectsV2(request);
-
-            loadObjects();
-        }
+        fetchNextPagesIfNeeded();
 
         if (cursor == size)
         {
@@ -119,6 +120,25 @@ public class S3Iterator
     public void remove()
     {
         throw new UnsupportedOperationException();
+    }
+
+    /**
+     * Fetches continuation pages until there is at least one item to return or the listing is exhausted.
+     * A page can yield no new items (e.g. when all of its entries were already returned by earlier pages),
+     * so a single fetch is not enough.
+     */
+    private void fetchNextPagesIfNeeded()
+    {
+        while (cursor == size && current.isTruncated())
+        {
+            ListObjectsV2Request request = originalRequest.toBuilder()
+                                                          .continuationToken(current.nextContinuationToken())
+                                                          .build();
+
+            this.current = fileSystem.getClient().listObjectsV2(request);
+
+            loadObjects();
+        }
     }
 
     public int getTotalProcessed()
@@ -216,6 +236,11 @@ public class S3Iterator
             if (!commonPrefix.prefix().equals("/"))
             {
                 S3Path s3Path = new S3Path(fileSystem, "/" + fileStore.name(), S3Utils.key2Parts(commonPrefix.prefix()));
+                if (!emittedPaths.add(s3Path))
+                {
+                    continue;
+                }
+
                 listPath.add(s3Path);
                 try {
                     fileAttributesCache.put(s3Path, s3Utils.getS3FileAttributes(s3Path));
@@ -238,7 +263,7 @@ public class S3Iterator
                                                    "/" + fileStore.name(),
                                                    S3Utils.key2Parts(immediateDescendantKey));
 
-                if (!listPath.contains(descendentPart))
+                if (emittedPaths.add(descendentPart))
                 {
                     listPath.add(descendentPart);
                     fileAttributesCache.put(descendentPart, s3Utils.toS3FileAttributes(object, descendentPart.getKey()));
