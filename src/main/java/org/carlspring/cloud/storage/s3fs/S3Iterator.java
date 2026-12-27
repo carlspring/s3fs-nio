@@ -3,6 +3,7 @@ package org.carlspring.cloud.storage.s3fs;
 import org.carlspring.cloud.storage.s3fs.cache.S3FileAttributesCache;
 import org.carlspring.cloud.storage.s3fs.util.S3Utils;
 
+import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -15,6 +16,8 @@ import java.util.Set;
 
 import com.google.common.collect.Lists;
 import com.google.common.collect.Sets;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CommonPrefix;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
@@ -29,6 +32,8 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 public class S3Iterator
         implements Iterator<Path>
 {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(S3Iterator.class);
 
     public static final String ROOT_PATH = "/";
 
@@ -246,6 +251,11 @@ public class S3Iterator
                     fileAttributesCache.put(s3Path, s3Utils.getS3FileAttributes(s3Path));
                 } catch (NoSuchFileException e) { //NOPMD
                     //NOPMD
+                } catch (IOException e) {
+                    // The listing itself succeeded - this is only a best-effort cache preload. Don't fail the
+                    // iteration (e.g. for credentials with s3:ListBucket, but without s3:GetObject) and don't cache
+                    // anything, so that reading the attributes later on reports the actual failure.
+                    LOGGER.debug("Could not preload the attributes of {}", s3Path, e);
                 }
             }
         }

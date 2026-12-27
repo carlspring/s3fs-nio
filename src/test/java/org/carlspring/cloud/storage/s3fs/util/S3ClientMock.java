@@ -706,6 +706,15 @@ public class S3ClientMock
         final String delimiter = request.delimiter();
 
         final Path bucket = find(bucketName);
+        if (Files.notExists(bucket))
+        {
+            // Behave like the real S3 service (HTTP 404 / NoSuchBucket).
+            throw NoSuchBucketException.builder()
+                                       .message("The specified bucket does not exist: " + bucketName)
+                                       .statusCode(NOT_FOUND)
+                                       .build();
+        }
+
         final TreeMap<String, S3Element> elements = new TreeMap<>();
 
         try

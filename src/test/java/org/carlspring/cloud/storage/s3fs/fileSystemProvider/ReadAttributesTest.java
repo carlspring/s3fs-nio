@@ -10,8 +10,15 @@ import org.carlspring.cloud.storage.s3fs.util.MockBucket;
 import org.carlspring.cloud.storage.s3fs.util.S3ClientMock;
 import org.carlspring.cloud.storage.s3fs.util.S3EndpointConstant;
 import org.carlspring.cloud.storage.s3fs.util.S3MockFactory;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -25,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.carlspring.cloud.storage.s3fs.util.FileAttributeBuilder.build;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 
 class ReadAttributesTest
         extends S3UnitTestBase
@@ -37,6 +46,130 @@ class ReadAttributesTest
     {
         s3fsProvider = getS3fsProvider();
         fileSystem = s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+    }
+
+    @AfterEach
+    public void resetStubs()
+    {
+        // The S3ClientMock is a shared Mockito spy - make sure stubbed failures do not leak into other tests.
+        reset(S3MockFactory.getS3ClientMock());
+    }
+
+    @Test
+    void readAttributesDoesNotCacheTransientFailure()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").dir("dir").file("dir/file-transient", "content".getBytes());
+
+        final AwsServiceException slowDown = S3Exception.builder()
+                                                        .message("Slow Down")
+                                                        .statusCode(503)
+                                                        .build();
+        final HeadObjectRequest headRequest = HeadObjectRequest.builder()
+                                                               .bucket("bucketA")
+                                                               .key("dir/file-transient")
+                                                               .build();
+        // The first HEAD request fails with a 503, subsequent requests hit the (mocked) bucket.
+        doThrow(slowDown).doCallRealMethod().when(client).headObject(headRequest);
+
+        S3FileSystem fs = createNewS3FileSystem();
+        S3FileAttributesCache cache = fs.getFileAttributesCache();
+        S3Path file = fs.getPath("/bucketA/dir/file-transient");
+        String cacheKey = S3FileAttributesCache.generateCacheKey(file, BasicFileAttributes.class);
+
+        IOException exception = assertThrows(IOException.class,
+                                             () -> s3fsProvider.readAttributes(file, BasicFileAttributes.class));
+        assertFalse(exception instanceof NoSuchFileException);
+        assertThat(cache.contains(cacheKey)).isFalse();
+
+        // The failure must not have been cached as "file does not exist".
+        BasicFileAttributes attrs = s3fsProvider.readAttributes(file, BasicFileAttributes.class);
+        assertNotNull(attrs);
+        assertTrue(attrs.isRegularFile());
+        assertThat(cache.contains(cacheKey)).isTrue();
+    }
+
+    @Test
+    void readAttributesDoesNotCacheTransientListingFailure()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("virtual-dir-transient/child", "content".getBytes());
+
+        final SdkClientException timeout = SdkClientException.create("Unable to execute HTTP request: timeout");
+        // The first listing fails with a network error, subsequent requests hit the (mocked) bucket.
+        doThrow(timeout).doCallRealMethod()
+                        .when(client)
+                        .listObjectsV2(ArgumentMatchers.<ListObjectsV2Request>argThat(
+                                r -> r != null && "virtual-dir-transient/".equals(r.prefix())));
+
+        S3FileSystem fs = createNewS3FileSystem();
+        S3FileAttributesCache cache = fs.getFileAttributesCache();
+        S3Path dir = fs.getPath("/bucketA/virtual-dir-transient");
+        String cacheKey = S3FileAttributesCache.generateCacheKey(dir, BasicFileAttributes.class);
+
+        IOException exception = assertThrows(IOException.class,
+                                             () -> s3fsProvider.readAttributes(dir, BasicFileAttributes.class));
+        assertFalse(exception instanceof NoSuchFileException);
+        assertSame(timeout, exception.getCause());
+        assertThat(cache.contains(cacheKey)).isFalse();
+
+        BasicFileAttributes attrs = s3fsProvider.readAttributes(dir, BasicFileAttributes.class);
+        assertNotNull(attrs);
+        assertTrue(attrs.isDirectory());
+    }
+
+    @Test
+    void readAttributesAccessDenied()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").dir("dir").file("dir/file-denied", "content".getBytes());
+
+        final AwsServiceException accessDenied = S3Exception.builder()
+                                                            .message("Access Denied")
+                                                            .statusCode(403)
+                                                            .build();
+        final HeadObjectRequest headRequest = HeadObjectRequest.builder()
+                                                               .bucket("bucketA")
+                                                               .key("dir/file-denied")
+                                                               .build();
+        doThrow(accessDenied).when(client).headObject(headRequest);
+
+        S3FileSystem fs = createNewS3FileSystem();
+        S3Path file = fs.getPath("/bucketA/dir/file-denied");
+        String cacheKey = S3FileAttributesCache.generateCacheKey(file, BasicFileAttributes.class);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                                                       () -> s3fsProvider.readAttributes(file,
+                                                                                         BasicFileAttributes.class));
+        assertEquals("bucketA/dir/file-denied", exception.getFile());
+        assertThat(fs.getFileAttributesCache().contains(cacheKey)).isFalse();
+
+        // checkAccess must surface the real cause instead of pretending the file does not exist.
+        assertThrows(AccessDeniedException.class, () -> s3fsProvider.checkAccess(file));
+        assertThat(fs.getFileAttributesCache().contains(cacheKey)).isFalse();
+    }
+
+    @Test
+    void readAttributesNonExistingFileIsCached()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA");
+
+        S3FileSystem fs = createNewS3FileSystem();
+        S3Path file = fs.getPath("/bucketA/dir/file-does-not-exist");
+        String cacheKey = S3FileAttributesCache.generateCacheKey(file, BasicFileAttributes.class);
+
+        assertThrows(NoSuchFileException.class, () -> s3fsProvider.readAttributes(file, BasicFileAttributes.class));
+        assertThat(fs.getFileAttributesCache().contains(cacheKey)).isTrue();
+        assertFalse(Files.exists(file));
     }
 
     @Test
