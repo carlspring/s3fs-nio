@@ -89,6 +89,7 @@ public class S3FileSystemProvider
     private static final List<String> PROPS_TO_OVERLOAD = Arrays.asList(ACCESS_KEY,
                                                                         SECRET_KEY,
                                                                         CACHE_ATTRIBUTES_TTL,
+                                                                        CACHE_ATTRIBUTES_NEGATIVE_TTL,
                                                                         CACHE_ATTRIBUTES_SIZE,
                                                                         REQUEST_METRIC_COLLECTOR_CLASS,
                                                                         CONNECTION_TIMEOUT,
