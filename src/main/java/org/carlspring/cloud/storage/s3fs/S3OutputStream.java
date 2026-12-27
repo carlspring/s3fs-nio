@@ -8,8 +8,10 @@ import java.io.SequenceInputStream;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,8 +33,8 @@ import software.amazon.awssdk.services.s3.model.CreateMultipartUploadResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.StorageClass;
 import software.amazon.awssdk.services.s3.model.UploadPartRequest;
+import software.amazon.awssdk.utils.StringUtils;
 import static java.util.Objects.requireNonNull;
-import static software.amazon.awssdk.http.Header.CONTENT_LENGTH;
 import static software.amazon.awssdk.http.Header.CONTENT_TYPE;
 
 /**
@@ -59,6 +61,23 @@ public final class S3OutputStream
     protected static final int MAX_ALLOWED_UPLOAD_PARTS = 10_000;
 
     /**
+     * Upper bound for the part size this stream buffers in memory: 1 GiB.
+     * <p>
+     * Amazon S3 allows parts of up to 5 GiB, but the buffer is a {@code byte[]}, so it has to stay well below
+     * {@link Integer#MAX_VALUE}.
+     */
+    protected static final int MAX_UPLOAD_PART_SIZE = 1 << 30;
+
+    /**
+     * Number of parts after which the part size doubles.
+     * <p>
+     * With a 5 MiB start, doubling every 500 parts up to {@link #MAX_UPLOAD_PART_SIZE} gives a capacity of roughly
+     * 6.5 TiB over 10,000 parts, which covers the 5 TiB Amazon S3 object size limit. The buffer stays at about 0.2% of
+     * the data written so far.
+     */
+    protected static final int PARTS_PER_PART_SIZE_STEP = 500;
+
+    /**
      * S3 Client API implementation to use.
      */
     private final S3Client s3Client;
@@ -74,9 +93,19 @@ public final class S3OutputStream
     private final StorageClass storageClass;
 
     /**
-     * Metadata that will be attached to the stored S3 object.
+     * User metadata that will be attached to the stored S3 object.
      */
     private final Map<String, String> metadata;
+
+    /**
+     * Value of the {@code Content-Type} header of the stored S3 object, if any.
+     */
+    private final String contentType;
+
+    /**
+     * Decides how large each part of a multipart upload is.
+     */
+    private final PartSizePolicy partSizePolicy;
 
     /**
      * File attribute cache
@@ -203,8 +232,9 @@ public final class S3OutputStream
      * @param s3Client     S3 ClientAPI to use
      * @param objectId     ID of the S3 object to store data into
      * @param storageClass S3 Client storage class to apply to the newly created S3 object, if any
-     * @param metadata     metadata to attach to the written object
-     * @param requestCacheControlHeader Controls
+     * @param metadata     metadata to attach to the written object. A {@code Content-Type} entry is sent as the
+     *                     {@code Content-Type} header of the object, not as user metadata.
+     * @param requestCacheControlHeader value of the {@code Cache-Control} header of the object; not sent if empty
      * @throws NullPointerException if at least one parameter except {@code storageClass} is {@code null}
      */
     public S3OutputStream(final S3Client s3Client,
@@ -214,12 +244,29 @@ public final class S3OutputStream
                           final String requestCacheControlHeader,
                           final S3FileAttributesCache fileAttributesCache)
     {
+        this(s3Client, objectId, storageClass, metadata, requestCacheControlHeader, fileAttributesCache,
+             PartSizePolicy.DEFAULT);
+    }
+
+    // package-private so that tests can use small part sizes.
+    S3OutputStream(final S3Client s3Client,
+                   final S3ObjectId objectId,
+                   final StorageClass storageClass,
+                   final Map<String, String> metadata,
+                   final String requestCacheControlHeader,
+                   final S3FileAttributesCache fileAttributesCache,
+                   final PartSizePolicy partSizePolicy)
+    {
         this.s3Client = requireNonNull(s3Client);
         this.objectId = requireNonNull(objectId);
         this.storageClass = storageClass;
         this.metadata = new HashMap<>(metadata);
+        // Content-Type is a standard header, not user metadata. Sending it as metadata would create
+        // an "x-amz-meta-content-type" entry instead of setting the header.
+        this.contentType = removeIgnoringCase(this.metadata, CONTENT_TYPE);
         this.requestCacheControlHeader = requestCacheControlHeader;
         this.fileAttributesCache = fileAttributesCache;
+        this.partSizePolicy = requireNonNull(partSizePolicy);
     }
 
     //protected for testing purposes
@@ -266,21 +313,39 @@ public final class S3OutputStream
 
         synchronized (this)
         {
-            if (uploadId != null && partETags.size() >= MAX_ALLOWED_UPLOAD_PARTS)
+            if (closed.get())
             {
-                throw new IOException("Maximum number of upload parts reached");
+                throw new StreamAlreadyClosedException();
             }
 
-            if (length >= MIN_UPLOAD_PART_SIZE || bufferSize + length >= MIN_UPLOAD_PART_SIZE)
+            final int partNumber = partETags == null ? 1 : partETags.size() + 1;
+            final int maxParts = partSizePolicy.getMaxParts();
+            if (partNumber > maxParts)
             {
-                uploadPart((long) bufferSize + (long) length, bufferCombinedWith(bytes, offset, length));
+                failUpload("Maximum number of upload parts reached");
+            }
+
+            final int partSize = partSizePolicy.partSize(partNumber);
+            final long pending = (long) bufferSize + (long) length;
+
+            // The last allowed part is only uploaded by close(), because there is no part to put any further
+            // data into once it has been sent.
+            if (pending >= partSize && partNumber < maxParts)
+            {
+                uploadPart(pending, bufferCombinedWith(bytes, offset, length));
                 bufferSize = 0;
             }
             else
             {
-                if (buffer == null)
+                if (pending > partSize)
                 {
-                    buffer = new byte[MIN_UPLOAD_PART_SIZE];
+                    failUpload("Unable to write more than the maximum object size supported by " +
+                               maxParts + " upload parts to " + objectId);
+                }
+
+                if (buffer == null || buffer.length < partSize)
+                {
+                    buffer = buffer == null ? new byte[partSize] : Arrays.copyOf(buffer, partSize);
                 }
 
                 System.arraycopy(bytes, offset, buffer, bufferSize, length);
@@ -308,24 +373,62 @@ public final class S3OutputStream
 
         synchronized (this)
         {
-            if (uploadId == null)
+            if (closed.get())
             {
-                putObject(bufferSize, bufferAsStream(), getValueFromMetadata(CONTENT_TYPE));
-                buffer = null;
-                bufferSize = 0;
-            }
-            else
-            {
-                uploadPart(bufferSize, bufferAsStream());
-                buffer = null;
-                bufferSize = 0;
-                completeMultipartUpload();
+                return;
             }
 
-            invalidateAttributeCache();
+            try
+            {
+                if (uploadId == null)
+                {
+                    putObject(bufferSize, bufferAsStream());
+                }
+                else
+                {
+                    // Every multipart upload has at least one part by now, so an empty trailing part is not needed.
+                    if (bufferSize > 0)
+                    {
+                        uploadPart(bufferSize, bufferAsStream());
+                    }
 
-            closed.set(true);
+                    completeMultipartUpload();
+                }
+            }
+            finally
+            {
+                // A failed close cannot be retried meaningfully, so the stream is closed either way and any
+                // multipart upload that was not completed is aborted rather than left behind in the bucket.
+                closed.set(true);
+                buffer = null;
+                bufferSize = 0;
+
+                if (uploadId != null)
+                {
+                    abortMultipartUpload();
+                }
+
+                invalidateAttributeCache();
+            }
         }
+    }
+
+    /**
+     * Closes the stream, aborts the multipart upload (if any) and throws an {@link IOException}.
+     */
+    private void failUpload(final String message)
+            throws IOException
+    {
+        closed.set(true);
+        buffer = null;
+        bufferSize = 0;
+
+        if (uploadId != null)
+        {
+            abortMultipartUpload();
+        }
+
+        throw new IOException(message);
     }
 
     @Override
@@ -355,6 +458,16 @@ public final class S3OutputStream
                                             .bucket(objectId.getBucket())
                                             .key(objectId.getKey())
                                             .metadata(metadata);
+
+        if (contentType != null)
+        {
+            requestBuilder.contentType(contentType);
+        }
+
+        if (StringUtils.isNotBlank(requestCacheControlHeader))
+        {
+            requestBuilder.cacheControl(requestCacheControlHeader);
+        }
 
         if (storageClass != null)
         {
@@ -422,12 +535,6 @@ public final class S3OutputStream
                 abortMultipartUpload();
             }
         }
-
-        if (partNumber >= MAX_ALLOWED_UPLOAD_PARTS)
-        {
-            LOGGER.warn("Uploaded part is out of max allowed parts, stream closed.");
-            close();
-        }
     }
 
     private void abortMultipartUpload()
@@ -442,12 +549,16 @@ public final class S3OutputStream
                                                                                    .build();
 
             s3Client.abortMultipartUpload(request);
-            uploadId = null;
-            partETags = null;
         }
         catch (final SdkException e)
         {
             LOGGER.warn("Failed to abort multipart upload {}: {}", uploadId, e.getMessage());
+        }
+        finally
+        {
+            // Retrying would not help; a lifecycle rule has to clean up after a failed abort.
+            uploadId = null;
+            partETags = null;
         }
     }
 
@@ -499,21 +610,20 @@ public final class S3OutputStream
     }
 
     private void putObject(final long contentLength,
-                           final InputStream content,
-                           final String contentType)
+                           final InputStream content)
             throws IOException
     {
-
-        final Map<String, String> metadataMap = new HashMap<>(this.metadata);
-        metadataMap.put(CONTENT_LENGTH, String.valueOf(contentLength));
-
         final PutObjectRequest.Builder requestBuilder = PutObjectRequest.builder()
                                                                         .bucket(objectId.getBucket())
                                                                         .key(objectId.getKey())
-                                                                        .cacheControl(requestCacheControlHeader)
                                                                         .contentLength(contentLength)
                                                                         .contentType(contentType)
-                                                                        .metadata(metadataMap);
+                                                                        .metadata(metadata);
+
+        if (StringUtils.isNotBlank(requestCacheControlHeader))
+        {
+            requestBuilder.cacheControl(requestCacheControlHeader);
+        }
 
         if (storageClass != null)
         {
@@ -561,14 +671,78 @@ public final class S3OutputStream
         return new SequenceInputStream(new ByteArrayInputStream(buffer, 0, bufferSize), stream);
     }
 
-    private String getValueFromMetadata(final String key)
+    private static String removeIgnoringCase(final Map<String, String> map,
+                                             final String key)
     {
-        if (metadata.containsKey(key))
+        String value = null;
+        for (final Iterator<Map.Entry<String, String>> it = map.entrySet().iterator(); it.hasNext(); )
         {
-            return metadata.get(key);
+            final Map.Entry<String, String> entry = it.next();
+            if (key.equalsIgnoreCase(entry.getKey()))
+            {
+                value = entry.getValue();
+                it.remove();
+            }
         }
 
-        return null;
+        return value;
+    }
+
+    /**
+     * Decides the size of each part of a multipart upload.
+     * <p>
+     * The total size of the data written to the stream is not known up front, and Amazon S3 allows at most
+     * {@link #MAX_ALLOWED_UPLOAD_PARTS} parts. To support large objects without buffering large parts for small
+     * objects, the part size starts at {@code minPartSize} and doubles every {@code partsPerStep} parts, up to
+     * {@code maxPartSize}.
+     */
+    static final class PartSizePolicy
+    {
+
+        static final PartSizePolicy DEFAULT = new PartSizePolicy(MIN_UPLOAD_PART_SIZE,
+                                                                 MAX_UPLOAD_PART_SIZE,
+                                                                 PARTS_PER_PART_SIZE_STEP,
+                                                                 MAX_ALLOWED_UPLOAD_PARTS);
+
+        private final int minPartSize;
+
+        private final int maxPartSize;
+
+        private final int partsPerStep;
+
+        private final int maxParts;
+
+        PartSizePolicy(final int minPartSize,
+                       final int maxPartSize,
+                       final int partsPerStep,
+                       final int maxParts)
+        {
+            if (minPartSize < 1 || maxPartSize < minPartSize || partsPerStep < 1 || maxParts < 1)
+            {
+                throw new IllegalArgumentException("Invalid part size policy");
+            }
+
+            this.minPartSize = minPartSize;
+            this.maxPartSize = maxPartSize;
+            this.partsPerStep = partsPerStep;
+            this.maxParts = maxParts;
+        }
+
+        /**
+         * @param partNumber 1-based part number
+         * @return the size of the given part; only the last part of an upload may be smaller.
+         */
+        int partSize(final int partNumber)
+        {
+            final int step = Math.min((partNumber - 1) / partsPerStep, 31);
+            return (int) Math.min((long) minPartSize << step, maxPartSize);
+        }
+
+        int getMaxParts()
+        {
+            return maxParts;
+        }
+
     }
 
     public static class StreamAlreadyClosedException extends IOException
