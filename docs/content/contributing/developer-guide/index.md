@@ -53,6 +53,9 @@ The easiest way to get started would be to:
       --8<-- "./content/assets/resources/s3fs-nio-strict-policy.json"
       ```
     * Replace `YOUR_BUCKET_NAME` with your actual bucket name.
+    * `s3:GetObjectAcl` and `s3:GetBucketAcl` are only needed for reading Posix file attributes (owner and 
+      permissions) and the owner of a `FileStore`, which the integration tests do. Basic usage (`Files.exists()`, `Files.size()`, reading and 
+      writing files, etc.) doesn't require them.
     * Give a name and save (i.e. `s3fs-full-access-to-YOUR_BUCKET_NAME`)
 3. Go to `Users` -> `Add User`:
     * Username: `my-s3fs-username` (or whatever)
