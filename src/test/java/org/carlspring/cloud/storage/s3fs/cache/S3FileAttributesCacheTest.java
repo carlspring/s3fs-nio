@@ -81,6 +81,7 @@ class S3FileAttributesCacheTest
 
     @Test
     void missBecomesVisibleAfterNegativeTTL()
+            throws IOException
     {
         S3FileAttributesCache cache = newCache(60000, 1000);
         S3Path file = path("/bucket/file.txt");
@@ -106,6 +107,7 @@ class S3FileAttributesCacheTest
 
     @Test
     void positiveEntryOutlivesNegativeTTL()
+            throws IOException
     {
         S3FileAttributesCache cache = newCache(60000, 1000);
         S3Path file = path("/bucket/file.txt");
@@ -126,6 +128,7 @@ class S3FileAttributesCacheTest
 
     @Test
     void zeroNegativeTTLDoesNotCacheMisses()
+            throws IOException
     {
         S3FileAttributesCache cache = newCache(60000, 0);
         S3Path file = path("/bucket/file.txt");
@@ -151,6 +154,7 @@ class S3FileAttributesCacheTest
 
     @Test
     void negativeTTLDisablesCaching()
+            throws IOException
     {
         // Two-arg constructor (legacy config ttl=-1): Math.min(default, -1) == -1 for misses too.
         S3FileAttributesCache legacy = new S3FileAttributesCache(-1, 100);
@@ -177,6 +181,7 @@ class S3FileAttributesCacheTest
 
     @Test
     void negativeNegativeTTLOnlyDisablesCachingOfMisses()
+            throws IOException
     {
         S3FileAttributesCache cache = newCache(60000, -1);
         S3Path file = path("/bucket/file.txt");

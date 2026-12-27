@@ -14,7 +14,6 @@ import java.nio.file.FileSystem;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -361,7 +360,7 @@ class S3UtilsIT extends BaseIntegrationTest
     }
 
     public S3Object getS3ObjectSummary(final S3Path s3Path)
-            throws NoSuchFileException
+            throws IOException
     {
         return new S3Utils().getS3Object(s3Path);
     }
