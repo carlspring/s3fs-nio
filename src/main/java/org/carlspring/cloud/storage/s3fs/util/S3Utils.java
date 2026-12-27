@@ -5,6 +5,7 @@ import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
 import org.carlspring.cloud.storage.s3fs.attribute.S3PosixFileAttributes;
 import org.carlspring.cloud.storage.s3fs.attribute.S3UserPrincipal;
 
+import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
@@ -13,8 +14,6 @@ import java.util.List;
 import java.util.Set;
 
 import com.google.common.collect.Sets;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -40,8 +39,6 @@ import static software.amazon.awssdk.http.HttpStatusCode.NOT_FOUND;
  */
 public class S3Utils
 {
-
-    private static final Logger LOGGER = LoggerFactory.getLogger(S3Utils.class);
 
     /**
      * Returns a list of {@link S3Object}s for the given path.
@@ -86,12 +83,15 @@ public class S3Utils
      * @param s3Path {@link S3Path}
      * @return {@link S3Object}
      * @throws NoSuchFileException if not found the path and any child
+     * @throws java.nio.file.AccessDeniedException if access to the object (or the listing of its children) was denied
+     * @throws IOException if any other S3 service or client side error occurs (see {@link S3ExceptionMapper})
      */
     public S3Object getS3Object(S3Path s3Path)
-            throws NoSuchFileException
+            throws IOException
     {
         final String key = s3Path.getKey();
         final String bucketName = s3Path.getBucketName();
+        final String path = bucketName + S3Path.PATH_SEPARATOR + key;
 
         final S3Client client = s3Path.getFileSystem().getClient();
 
@@ -123,32 +123,37 @@ public class S3Utils
         }
         catch (final S3Exception e)
         {
+            // Only a genuine 404 means "not found as a file" - fall through to the directory check.
+            // Anything else (403, 5xx, throttling, etc.) must not be mistaken for a missing file.
             if (e.statusCode() != NOT_FOUND)
             {
-                throw e;
+                throw S3ExceptionMapper.toIOException(e, path);
             }
         }
-        catch (final SdkClientException e)
+        catch (final SdkException e)
         {
-           LOGGER.warn("Object could not be retrieved as a file with the given key");
+            // Client side errors (network failures, timeouts, etc.) - we can't tell whether the file exists.
+            throw S3ExceptionMapper.toIOException(e, path);
         }
 
         // if not found (404 err) with the original key.
         // try to find the element as a directory.
+        final List<S3Object> s3Objects;
         try
         {
-            List<S3Object> s3Objects = listS3Objects(s3Path);
-            if (!s3Objects.isEmpty())
-            {
-                return s3Objects.get(0);
-            }
+            s3Objects = listS3Objects(s3Path);
         }
-        catch (Exception e)
+        catch (final SdkException e)
         {
-            // TODO: Revisit this silent exception handling, as it will probably come back to haunt us some day.
+            throw S3ExceptionMapper.toIOException(e, path);
         }
 
-        throw new NoSuchFileException(bucketName + S3Path.PATH_SEPARATOR + key);
+        if (!s3Objects.isEmpty())
+        {
+            return s3Objects.get(0);
+        }
+
+        throw new NoSuchFileException(path);
     }
 
     /**
@@ -156,9 +161,11 @@ public class S3Utils
      *
      * @param s3Path S3Path mandatory not null
      * @return S3FileAttributes never null
+     * @throws NoSuchFileException if the Path doesnt exists
+     * @throws IOException if the attributes could not be retrieved (see {@link #getS3Object(S3Path)})
      */
     public S3BasicFileAttributes getS3FileAttributes(S3Path s3Path)
-            throws NoSuchFileException
+            throws IOException
     {
         S3Object object = getS3Object(s3Path);
 
@@ -172,9 +179,10 @@ public class S3Utils
      * @param s3Path Path mandatory not null
      * @return S3PosixFileAttributes never null
      * @throws NoSuchFileException if the Path doesnt exists
+     * @throws IOException if the attributes could not be retrieved (see {@link #getS3Object(S3Path)})
      */
     public S3PosixFileAttributes getS3PosixFileAttributes(final S3Path s3Path)
-            throws NoSuchFileException
+            throws IOException
     {
         final S3Object object = getS3Object(s3Path);
 

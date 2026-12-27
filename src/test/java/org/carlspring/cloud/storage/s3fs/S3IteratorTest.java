@@ -1,5 +1,6 @@
 package org.carlspring.cloud.storage.s3fs;
 
+import org.carlspring.cloud.storage.s3fs.cache.S3FileAttributesCache;
 import org.carlspring.cloud.storage.s3fs.util.MockBucket;
 import org.carlspring.cloud.storage.s3fs.util.S3ClientMock;
 import org.carlspring.cloud.storage.s3fs.util.S3MockFactory;
@@ -8,6 +9,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -17,7 +19,9 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -25,7 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -306,6 +312,38 @@ class S3IteratorTest
         Exception exception = assertThrows(UnsupportedOperationException.class, iterator::remove);
 
         assertNotNull(exception);
+    }
+
+    @Test
+    void iteratorReturnsSubDirectoriesWhenAttributePreloadIsDenied()
+            throws IOException
+    {
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").dir("dir", "dir/sub1", "dir/sub2").file("dir/sub1/file", "dir/sub2/file", "dir/file");
+
+        // Credentials which may list the bucket, but not read the objects (e.g. s3:ListBucket without s3:GetObject).
+        final S3Exception accessDenied = (S3Exception) S3Exception.builder()
+                                                                  .message("Access Denied")
+                                                                  .statusCode(403)
+                                                                  .build();
+        doThrow(accessDenied).when(client)
+                             .headObject(argThat((HeadObjectRequest request) -> request != null &&
+                                                                                request.key().startsWith("dir/sub")));
+
+        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3Path path = s3FileSystem.getPath("/bucketA", "dir");
+        S3Iterator iterator = new S3Iterator(path);
+
+        // The listing itself succeeded, so a failed attribute preload must not break the iteration.
+        assertIterator(iterator, "sub1", "sub2", "file");
+
+        // ...and the failed preload must not have been cached.
+        S3FileAttributesCache cache = s3FileSystem.getFileAttributesCache();
+        for (String sub : new String[]{ "sub1", "sub2" })
+        {
+            S3Path subPath = s3FileSystem.getPath("/bucketA", "dir", sub + "/");
+            assertFalse(cache.contains(subPath, BasicFileAttributes.class), sub + " must not be cached");
+        }
     }
 
     private void assertIterator(Iterator<Path> iterator, final String... files)

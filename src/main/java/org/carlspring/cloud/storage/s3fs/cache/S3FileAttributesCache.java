@@ -14,13 +14,13 @@ import org.carlspring.cloud.storage.s3fs.util.S3Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletionException;
 
 public class S3FileAttributesCache
 {
@@ -144,10 +144,14 @@ public class S3FileAttributesCache
      *
      * @return The {@link S3BasicFileAttributes} or {@link S3PosixFileAttributes} for the given {@link S3Path}. Is null
      * when `attrType` is not {@link BasicFileAttributes}, {@link PosixFileAttributes} or the path does not exist.
+     * Only successful lookups and lookups which determined that the path does not exist are cached.
      *
-     * @throws CompletionException if a checked exception was thrown while loading the value from AWS.
+     * @throws IOException if the attributes could not be retrieved from S3 for any other reason than the path not
+     *                     existing (i.e. access denied, throttling, network failures, etc.). Such failures are
+     *                     not cached.
      */
     public S3BasicFileAttributes get(final S3Path path, final Class<? extends BasicFileAttributes> attrType)
+            throws IOException
     {
         String key = generateCacheKey(path, attrType);
         logger.trace("Get cache for key {}", key);
@@ -332,7 +336,14 @@ public class S3FileAttributesCache
         return builder;
     }
 
+    /**
+     * Fetches the attributes from S3.
+     *
+     * @return the attributes, or null if the path does not exist (or the attribute type is not supported).
+     * @throws IOException if the attributes could not be retrieved for any other reason than the path not existing.
+     */
     protected S3BasicFileAttributes fetchAttribute(S3Path path, String key)
+            throws IOException
     {
         try
         {
@@ -348,6 +359,8 @@ public class S3FileAttributesCache
         }
         catch (NoSuchFileException e)
         {
+            // Only a genuine "does not exist" is converted (and later cached) as a missing path.
+            // Any other IOException is propagated to the caller and is not cached.
             return null;
         }
     }

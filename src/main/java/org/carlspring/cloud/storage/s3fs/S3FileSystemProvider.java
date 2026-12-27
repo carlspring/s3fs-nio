@@ -36,7 +36,6 @@ import java.nio.file.*;
 import java.nio.file.attribute.*;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.*;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
@@ -566,7 +565,7 @@ public class S3FileSystemProvider
                                                   final boolean create,
                                                   final boolean createNew,
                                                   final boolean truncateExisting)
-            throws FileAlreadyExistsException, NoSuchFileException
+            throws IOException
     {
         if (!(create && truncateExisting))
         {
@@ -955,22 +954,15 @@ public class S3FileSystemProvider
                                                             LinkOption... options)
             throws IOException
     {
-        try
+        S3Path s3Path = toS3Path(path);
+        if (type == BasicFileAttributes.class || type == S3BasicFileAttributes.class ||
+            type == PosixFileAttributes.class || type == S3PosixFileAttributes.class)
         {
-            S3Path s3Path = toS3Path(path);
-            if (type == BasicFileAttributes.class || type == S3BasicFileAttributes.class ||
-                type == PosixFileAttributes.class || type == S3PosixFileAttributes.class)
-            {
-                S3BasicFileAttributes attrs = s3Path.getFileAttributesCache().get(s3Path, type);
-                if(attrs == null) {
-                    throw new NoSuchFileException(path.toString());
-                }
-                return type.cast(attrs);
+            S3BasicFileAttributes attrs = s3Path.getFileAttributesCache().get(s3Path, type);
+            if(attrs == null) {
+                throw new NoSuchFileException(path.toString());
             }
-        }
-        catch (CompletionException e)
-        {
-            throw new IOException(e);
+            return type.cast(attrs);
         }
 
         throw new UnsupportedOperationException(format("only %s or %s supported",
@@ -1131,9 +1123,12 @@ public class S3FileSystemProvider
      * check that the paths exists or not
      *
      * @param path S3Path
-     * @return true if exists
+     * @return true if exists, false if it does not exist
+     * @throws IOException if it could not be determined whether the path exists (i.e. access denied, network failure,
+     *                     etc.)
      */
     boolean exists(S3Path path)
+            throws IOException
     {
         S3Path s3Path = toS3Path(path);
 
