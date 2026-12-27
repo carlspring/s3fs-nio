@@ -19,11 +19,19 @@ import java.util.Iterator;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 
 class NewDirectoryStreamTest
         extends S3UnitTestBase
@@ -36,6 +44,13 @@ class NewDirectoryStreamTest
     {
         s3fsProvider = getS3fsProvider();
         fileSystem = s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+    }
+
+    @AfterEach
+    public void resetStubs()
+    {
+        // The S3ClientMock is a shared Mockito spy - make sure recorded invocations do not leak into other tests.
+        reset(S3MockFactory.getS3ClientMock());
     }
 
     @Test
@@ -51,6 +66,42 @@ class NewDirectoryStreamTest
 
         // assert
         assertNewDirectoryStream(bucket, "file1", "file2");
+    }
+
+    @Test
+    void listingSubDirectoriesDoesNotIssueRequestsPerSubDirectory()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA")
+              .dir("listing-dir/marker-sub")
+              .file("listing-dir/implicit-sub/child", "listing-dir/file");
+
+        Path dir = createNewS3FileSystem().getPath("/bucketA", "listing-dir");
+
+        clearInvocations(client);
+
+        Set<String> directories = new HashSet<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir))
+        {
+            for (Path path : stream)
+            {
+                // Served from the attributes cached while listing.
+                if (Files.isDirectory(path))
+                {
+                    directories.add(path.getFileName().toString());
+                }
+            }
+        }
+
+        assertEquals(new HashSet<>(Arrays.asList("marker-sub", "implicit-sub")), directories);
+
+        // The common prefixes must not trigger a HEAD (or a listing) request per sub-directory.
+        verify(client, never()).headObject(ArgumentMatchers.<HeadObjectRequest>argThat(
+                r -> r != null && r.key().startsWith("listing-dir/") && r.key().contains("-sub")));
+        verify(client, never()).listObjectsV2(ArgumentMatchers.<ListObjectsV2Request>argThat(
+                r -> r != null && r.prefix() != null && r.prefix().contains("-sub")));
     }
 
     @Test

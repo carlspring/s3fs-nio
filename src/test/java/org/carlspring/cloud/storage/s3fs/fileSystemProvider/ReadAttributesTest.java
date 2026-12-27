@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.services.s3.model.GetBucketAclRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectAclRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.S3Exception;
@@ -32,8 +34,13 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.carlspring.cloud.storage.s3fs.util.FileAttributeBuilder.build;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 class ReadAttributesTest
         extends S3UnitTestBase
@@ -671,6 +678,136 @@ class ReadAttributesTest
 
         assertNotNull(fileAttributes.owner());
         assertNull(fileAttributes.group());
+    }
+
+    @Test
+    void existsOnFileIssuesASingleHeadObjectAndNoAclRequests()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("file-request-count", "content".getBytes());
+
+        FileSystem fs = createNewS3FileSystem();
+        Path file = fs.getPath("/bucketA/file-request-count");
+
+        clearInvocations(client);
+
+        assertTrue(Files.exists(file));
+
+        verify(client, times(1)).headObject(any(HeadObjectRequest.class));
+        verify(client, never()).listObjectsV2(any(ListObjectsV2Request.class));
+        verify(client, never()).getObjectAcl(any(GetObjectAclRequest.class));
+        verify(client, never()).getBucketAcl(any(GetBucketAclRequest.class));
+    }
+
+    @Test
+    void existsOnImplicitDirectoryIssuesHeadObjectAndListingAndNoAclRequests()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("implicit-dir-request-count/child", "content".getBytes());
+
+        FileSystem fs = createNewS3FileSystem();
+        Path dir = fs.getPath("/bucketA/implicit-dir-request-count");
+
+        clearInvocations(client);
+
+        assertTrue(Files.exists(dir));
+        assertTrue(Files.isDirectory(dir));
+
+        verify(client, times(1)).headObject(any(HeadObjectRequest.class));
+        verify(client, times(1)).listObjectsV2(any(ListObjectsV2Request.class));
+        verify(client, never()).getObjectAcl(any(GetObjectAclRequest.class));
+        verify(client, never()).getBucketAcl(any(GetBucketAclRequest.class));
+    }
+
+    @Test
+    void readBasicAttributesDoesNotRequireGetObjectAclPermission()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("file-no-acl-permission", "content".getBytes());
+
+        final AwsServiceException accessDenied = S3Exception.builder()
+                                                            .message("Access Denied")
+                                                            .statusCode(403)
+                                                            .build();
+        doThrow(accessDenied).when(client).getObjectAcl(any(GetObjectAclRequest.class));
+
+        FileSystem fs = createNewS3FileSystem();
+        Path file = fs.getPath("/bucketA/file-no-acl-permission");
+
+        assertTrue(Files.exists(file));
+        assertTrue(Files.isRegularFile(file));
+        assertEquals(7, Files.size(file));
+        assertNotNull(Files.getLastModifiedTime(file));
+    }
+
+    @Test
+    void readPosixAttributesOfFileRequestsTheObjectAclOnce()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("file-posix-acl-count", "content".getBytes());
+
+        FileSystem fs = createNewS3FileSystem();
+        Path file = fs.getPath("/bucketA/file-posix-acl-count");
+
+        clearInvocations(client);
+
+        PosixFileAttributes attrs = s3fsProvider.readAttributes(file, PosixFileAttributes.class);
+
+        assertNotNull(attrs.owner());
+        verify(client, times(1)).getObjectAcl(any(GetObjectAclRequest.class));
+        verify(client, never()).getBucketAcl(any(GetBucketAclRequest.class));
+    }
+
+    @Test
+    void readPosixAttributesOfDirectoryRequestsTheBucketAclOnce()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("dir-posix-acl-count/child", "content".getBytes());
+
+        FileSystem fs = createNewS3FileSystem();
+        Path dir = fs.getPath("/bucketA/dir-posix-acl-count");
+
+        clearInvocations(client);
+
+        PosixFileAttributes attrs = s3fsProvider.readAttributes(dir, PosixFileAttributes.class);
+
+        assertTrue(attrs.isDirectory());
+        assertNotNull(attrs.owner());
+        verify(client, times(1)).getBucketAcl(any(GetBucketAclRequest.class));
+        verify(client, never()).getObjectAcl(any(GetObjectAclRequest.class));
+    }
+
+    @Test
+    void readPosixAttributesWithoutGetObjectAclPermissionThrowsAccessDeniedException()
+            throws IOException
+    {
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").file("file-posix-acl-denied", "content".getBytes());
+
+        final AwsServiceException accessDenied = S3Exception.builder()
+                                                            .message("Access Denied")
+                                                            .statusCode(403)
+                                                            .build();
+        doThrow(accessDenied).when(client).getObjectAcl(any(GetObjectAclRequest.class));
+
+        FileSystem fs = createNewS3FileSystem();
+        Path file = fs.getPath("/bucketA/file-posix-acl-denied");
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                                                       () -> s3fsProvider.readAttributes(file,
+                                                                                         PosixFileAttributes.class));
+        assertSame(accessDenied, exception.getCause());
     }
 
     // readAttributes String all
