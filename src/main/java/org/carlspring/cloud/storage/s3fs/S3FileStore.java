@@ -135,6 +135,18 @@ public class S3FileStore
         return null;
     }
 
+    /**
+     * Checks whether this store's bucket exists and is accessible, using {@code HeadBucket}
+     * (requires {@code s3:ListBucket} on the bucket) rather than {@code ListBuckets}
+     * (which would require {@code s3:ListAllMyBuckets}).
+     *
+     * @return {@code true} if the bucket exists, {@code false} otherwise
+     */
+    public boolean hasBucket()
+    {
+        return hasBucket(name);
+    }
+
     private boolean hasBucket(final String bucketName)
     {
         // Originally getBucket was being used to determine presence of a bucket
