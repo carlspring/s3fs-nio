@@ -24,7 +24,6 @@ import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.model.GetObjectAclRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
-import software.amazon.awssdk.services.s3.model.Owner;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.S3Object;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,8 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static software.amazon.awssdk.http.HttpStatusCode.INTERNAL_SERVER_ERROR;
 
 class S3UtilsTest
@@ -80,12 +82,10 @@ class S3UtilsTest
         assertEquals("file1", file1Object.key());
         assertNotNull(file1Object.lastModified());
 
-        final Owner owner = file1Object.owner();
-
-        assertNotNull(owner);
-        assertEquals("Mock", owner.displayName());
-        assertEquals("1", owner.id());
+        // The owner is only resolved for Posix attributes - getS3Object must not issue a GetObjectAcl request.
+        assertNull(file1Object.owner());
         assertEquals(19, file1Object.size());
+        verify(S3MockFactory.getS3ClientMock(), never()).getObjectAcl(any(GetObjectAclRequest.class));
     }
 
     @Test
@@ -101,7 +101,7 @@ class S3UtilsTest
     }
 
     @Test
-    void getS3Object500()
+    void getS3PosixFileAttributesAcl500ThrowsIOException()
             throws IOException
     {
         final S3ClientMock client = S3MockFactory.getS3ClientMock();
@@ -117,7 +117,8 @@ class S3UtilsTest
         Files.createFile(file2);
 
         // We're expecting an IOException (but not a NoSuchFileException) to be thrown here
-        final IOException exception = assertThrows(IOException.class, () -> getS3Object(file2));
+        final IOException exception = assertThrows(IOException.class,
+                                                   () -> new S3Utils().getS3PosixFileAttributes(file2));
 
         assertFalse(exception instanceof NoSuchFileException);
         assertSame(toBeThrown, exception.getCause());

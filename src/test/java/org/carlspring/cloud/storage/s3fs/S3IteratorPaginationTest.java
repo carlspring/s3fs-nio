@@ -11,10 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CommonPrefix;
-import software.amazon.awssdk.services.s3.model.GetObjectAclRequest;
-import software.amazon.awssdk.services.s3.model.GetObjectAclResponse;
-import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
-import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.S3Object;
@@ -54,11 +50,6 @@ class S3IteratorPaginationTest
     void setUp()
     {
         client = mock(S3Client.class);
-
-        // Common prefixes trigger S3Utils#getS3FileAttributes(), which issues headObject + getObjectAcl.
-        // Stub them so no further listObjectsV2 calls are made (which would pollute the captured requests).
-        when(client.headObject(any(HeadObjectRequest.class))).thenReturn(HeadObjectResponse.builder().build());
-        when(client.getObjectAcl(any(GetObjectAclRequest.class))).thenReturn(GetObjectAclResponse.builder().build());
 
         fileSystem = new S3FileSystem(null, null, client, "mirror");
         fileStore = new S3FileStore(fileSystem, BUCKET);

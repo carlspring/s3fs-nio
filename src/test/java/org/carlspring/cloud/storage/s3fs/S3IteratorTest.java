@@ -1,5 +1,6 @@
 package org.carlspring.cloud.storage.s3fs;
 
+import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
 import org.carlspring.cloud.storage.s3fs.cache.S3FileAttributesCache;
 import org.carlspring.cloud.storage.s3fs.util.MockBucket;
 import org.carlspring.cloud.storage.s3fs.util.S3ClientMock;
@@ -32,6 +33,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -315,7 +317,7 @@ class S3IteratorTest
     }
 
     @Test
-    void iteratorReturnsSubDirectoriesWhenAttributePreloadIsDenied()
+    void iteratorCachesSubDirectoriesWithoutReadingThem()
             throws IOException
     {
         S3ClientMock client = S3MockFactory.getS3ClientMock();
@@ -332,18 +334,23 @@ class S3IteratorTest
 
         S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir");
-        S3Iterator iterator = new S3Iterator(path);
 
-        // The listing itself succeeded, so a failed attribute preload must not break the iteration.
-        assertIterator(iterator, "sub1", "sub2", "file");
+        List<Path> children = new ArrayList<>();
+        new S3Iterator(path).forEachRemaining(children::add);
 
-        // ...and the failed preload must not have been cached.
+        assertIterator(children.iterator(), "sub1", "sub2", "file");
+
+        // The common prefixes are known to be directories from the listing itself - they must be cached as such,
+        // without reading them (no HEAD request per sub-directory).
         S3FileAttributesCache cache = s3FileSystem.getFileAttributesCache();
-        for (String sub : new String[]{ "sub1", "sub2" })
+        for (Path child : children.subList(0, 2))
         {
-            S3Path subPath = s3FileSystem.getPath("/bucketA", "dir", sub + "/");
-            assertFalse(cache.contains(subPath, BasicFileAttributes.class), sub + " must not be cached");
+            S3BasicFileAttributes attrs = cache.get((S3Path) child, BasicFileAttributes.class);
+            assertNotNull(attrs, child + " must be cached");
+            assertTrue(attrs.isDirectory(), child + " must be a directory");
         }
+        verify(client, never()).headObject(argThat((HeadObjectRequest request) -> request != null &&
+                                                                                   request.key().startsWith("dir/sub")));
     }
 
     private void assertIterator(Iterator<Path> iterator, final String... files)

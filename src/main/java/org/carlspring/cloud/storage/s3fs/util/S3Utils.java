@@ -78,7 +78,9 @@ public class S3Utils
     }
 
     /**
-     * Get the {@link S3Object} that represent this Path or her first child if this path not exists
+     * Get the {@link S3Object} that represent this Path or her first child if this path not exists.
+     * This only issues a {@code HeadObject} request (and a {@code ListObjectsV2} request for implicit directories),
+     * so the returned object's {@link S3Object#owner()} is never set.
      *
      * @param s3Path {@link S3Path}
      * @return {@link S3Object}
@@ -104,18 +106,13 @@ public class S3Utils
                                                                          .build();
             final HeadObjectResponse metadata = client.headObject(headObjectRequest);
 
-            final GetObjectAclRequest getObjectAclRequest = GetObjectAclRequest.builder()
-                                                                               .bucket(bucketName)
-                                                                               .key(key)
-                                                                               .build();
-            final GetObjectAclResponse acl = client.getObjectAcl(getObjectAclRequest);
-
+            // The owner is intentionally not resolved here: it would require an additional GetObjectAcl request
+            // (and the s3:GetObjectAcl permission) for every lookup, while it is only needed for Posix attributes.
             final S3Object.Builder builder = S3Object.builder();
 
             builder.key(key)
                    .lastModified(metadata.lastModified())
                    .eTag(metadata.eTag())
-                   .owner(acl.owner())
                    .size(metadata.contentLength())
                    .storageClass(metadata.storageClassAsString());
 
@@ -194,20 +191,26 @@ public class S3Utils
         final S3Client client = s3Path.getFileSystem().getClient();
         final Owner owner;
         final Set<PosixFilePermission> permissions;
-        if (!attrs.isDirectory())
+        try
         {
-            final GetObjectAclRequest request = GetObjectAclRequest.builder().bucket(bucketName).key(key).build();
-            final GetObjectAclResponse acl = client.getObjectAcl(request);
-            owner = acl.owner();
-            permissions = toPosixFilePermissions(acl.grants());
-
+            if (!attrs.isDirectory())
+            {
+                final GetObjectAclRequest request = GetObjectAclRequest.builder().bucket(bucketName).key(key).build();
+                final GetObjectAclResponse acl = client.getObjectAcl(request);
+                owner = acl.owner();
+                permissions = toPosixFilePermissions(acl.grants());
+            }
+            else
+            {
+                final GetBucketAclRequest request = GetBucketAclRequest.builder().bucket(bucketName).build();
+                final GetBucketAclResponse acl = client.getBucketAcl(request);
+                owner = acl.owner();
+                permissions = toPosixFilePermissions(acl.grants());
+            }
         }
-        else
+        catch (final SdkException e)
         {
-            final GetBucketAclRequest request = GetBucketAclRequest.builder().bucket(bucketName).build();
-            final GetBucketAclResponse acl = client.getBucketAcl(request);
-            owner = acl.owner();
-            permissions = toPosixFilePermissions(acl.grants());
+            throw S3ExceptionMapper.toIOException(e, bucketName + S3Path.PATH_SEPARATOR + key);
         }
 
         final S3UserPrincipal userPrincipal = new S3UserPrincipal(owner.id() + ":" + owner.displayName());
@@ -267,6 +270,21 @@ public class S3Utils
             default:
                 throw new IllegalStateException("Unknown Permission: " + permission);
         }
+    }
+
+    /**
+     * Creates synthetic attributes for a directory whose existence is already known (i.e. a common prefix returned
+     * by a listing), without issuing any requests. S3 has no modification time for (implicit) directories, so the
+     * last modified time is <code>null</code> and the size is <code>0</code>.
+     *
+     * @param key the key of the directory, mandatory not null (a trailing slash is added if missing).
+     * @return S3BasicFileAttributes never null
+     */
+    public S3BasicFileAttributes toDirectoryAttributes(String key)
+    {
+        final String directoryKey = key.endsWith("/") ? key : key + "/";
+
+        return new S3BasicFileAttributes(directoryKey, null, 0, true, false);
     }
 
     /**
