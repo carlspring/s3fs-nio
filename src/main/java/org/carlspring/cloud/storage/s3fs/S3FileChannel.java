@@ -94,7 +94,7 @@ public class S3FileChannel
         this.options = Collections.unmodifiableSet(new HashSet<>(options));
         String headerCacheControlProperty = path.getFileSystem().getRequestHeaderCacheControlProperty();
         boolean exists = path.getFileSystem().provider().exists(path);
-        boolean removeTempFile = false;
+        boolean success = false;
 
         openCloseLock.lock();
         try
@@ -118,7 +118,6 @@ public class S3FileChannel
                 {
                     final String key = path.getKey();
                     this.tempFile = Files.createTempFile("temp-s3-", key.replaceAll("/", "_"));
-                    removeTempFile = true;
 
                     if (exists)
                     {
@@ -131,8 +130,6 @@ public class S3FileChannel
                         {
                             Files.copy(byteStream, tempFile, StandardCopyOption.REPLACE_EXISTING);
                         }
-
-                        removeTempFile = false;
                     }
 
                     this.fileChannel = AsynchronousFileChannel.open(tempFile.toAbsolutePath(),
@@ -144,6 +141,8 @@ public class S3FileChannel
                     this.tempFile = null;
                     this.fileChannel = AsynchronousFileChannel.open(path, fileChannelOptions, executor);
                 }
+
+                success = true;
             }
             else
             {
@@ -154,7 +153,9 @@ public class S3FileChannel
         {
             openCloseLock.unlock();
 
-            if (removeTempFile)
+            // Only clean up the temp file if the channel could not be opened. On success, the channel still
+            // needs it until close(), which uploads it to S3 and then deletes it.
+            if (!success && tempFile != null)
             {
                 Files.deleteIfExists(tempFile);
             }
@@ -438,9 +439,17 @@ public class S3FileChannel
             {
                 fileChannel.force(true);
                 fileChannel.close();
-                if (this.tempFile != null && Files.exists(tempFile))
+                if (this.tempFile != null)
                 {
-                    if (!this.options.contains(StandardOpenOption.READ))
+                    if (!Files.exists(tempFile))
+                    {
+                        throw new IOException(format("The temporary file %s backing %s no longer exists, " +
+                                                     "so its content cannot be uploaded.", tempFile, path));
+                    }
+
+                    // Only upload if the channel was opened for writing. Without WRITE, the channel is read-only
+                    // (this includes no options at all), so there is nothing to upload.
+                    if (this.options.contains(StandardOpenOption.WRITE))
                     {
                         sync();
                     }
@@ -482,6 +491,10 @@ public class S3FileChannel
 
             final S3Client client = path.getFileSystem().getClient();
             client.putObject(builder.build(), RequestBody.fromInputStream(stream, length));
+
+            // Invalidate the cache, as the upload changes the metadata, and the constructor's exists() check may
+            // have cached a new object as missing.
+            path.getFileAttributesCache().invalidate(path);
         }
     }
 }

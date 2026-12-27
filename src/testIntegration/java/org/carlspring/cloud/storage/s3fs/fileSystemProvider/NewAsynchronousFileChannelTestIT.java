@@ -102,6 +102,29 @@ class NewAsynchronousFileChannelTestIT
 
             assertArrayEquals(content.getBytes(), new String(buffer.array()).getBytes());
         }
+
+        // The channel was also opened with READ, which must not prevent the upload on close().
+        assertArrayEquals(content.getBytes(), Files.readAllBytes(file));
+    }
+
+    @Test
+    void newAsynchronousFileChannelCreateNewObjectIsUploadedOnClose()
+            throws IOException, ExecutionException, InterruptedException, TimeoutException
+    {
+        //given
+        final byte[] content = "sample content".getBytes();
+        final Path file = fileSystemAmazon.getPath(bucket, getTestBasePathWithUUID());
+        final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+
+        //when
+        try (AsynchronousFileChannel fileChannel = provider.newAsynchronousFileChannel(file, options, null))
+        {
+            fileChannel.write(ByteBuffer.wrap(content), 0).get(1, TimeUnit.SECONDS);
+        }
+
+        //then
+        assertTrue(Files.exists(file));
+        assertArrayEquals(content, Files.readAllBytes(file));
     }
 
     @Test
@@ -125,6 +148,9 @@ class NewAsynchronousFileChannelTestIT
 
             assertArrayEquals(content.getBytes(), new String(buffer.array()).getBytes());
         }
+
+        // The channel was also opened with READ, which must not prevent the upload on close().
+        assertArrayEquals(content.getBytes(), Files.readAllBytes(file));
     }
 
     @Test

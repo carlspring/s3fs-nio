@@ -75,6 +75,27 @@ class NewAsynchronousFileChannelTest
     }
 
     @Test
+    void fileChannelReadWriteUploadsContentOnClose()
+            throws IOException, ExecutionException, InterruptedException, TimeoutException
+    {
+        //given
+        client.bucket("bucketA").dir("dir").file("dir/file", "old".getBytes());
+
+        final Path file = createNewS3FileSystem().getPath("/bucketA/dir/file");
+        final byte[] content = "new content".getBytes();
+        final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.READ, StandardOpenOption.WRITE);
+
+        //when
+        try (AsynchronousFileChannel fileChannel = s3fsProvider.newAsynchronousFileChannel(file, options, null))
+        {
+            fileChannel.write(ByteBuffer.wrap(content), 0).get(1, TimeUnit.SECONDS);
+        }
+
+        //then
+        assertArrayEquals(content, Files.readAllBytes(file));
+    }
+
+    @Test
     void fileChannelSize()
             throws IOException
     {
@@ -298,6 +319,28 @@ class NewAsynchronousFileChannelTest
         //then
         assertTrue(Files.exists(file));
         assertArrayEquals("".getBytes(), Files.readAllBytes(file));
+    }
+
+    @Test
+    void fileChannelCreateNewObjectUploadsContentOnClose()
+            throws IOException, ExecutionException, InterruptedException, TimeoutException
+    {
+        //given
+        client.bucket("bucketA").dir("dir");
+
+        final Path file = createNewS3FileSystem().getPath("/bucketA/dir/new-file");
+        final byte[] content = "new content".getBytes();
+        final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+
+        //when
+        try (AsynchronousFileChannel fileChannel = s3fsProvider.newAsynchronousFileChannel(file, options, null))
+        {
+            fileChannel.write(ByteBuffer.wrap(content), 0).get(1, TimeUnit.SECONDS);
+        }
+
+        //then
+        assertTrue(Files.exists(file));
+        assertArrayEquals(content, Files.readAllBytes(file));
     }
 
     @Test
