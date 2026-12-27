@@ -640,10 +640,9 @@ public class S3FileSystemProvider
         }
 
         // create bucket if necessary
-        final Bucket bucket = s3Path.getFileStore().getBucket();
         final String bucketName = s3Path.getBucketName();
 
-        if (bucket == null)
+        if (!s3Path.getFileStore().hasBucket())
         {
             final CreateBucketRequest request = CreateBucketRequest.builder()
                                                                    .bucket(bucketName)
