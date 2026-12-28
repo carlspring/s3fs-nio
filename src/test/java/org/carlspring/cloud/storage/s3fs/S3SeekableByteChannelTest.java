@@ -9,7 +9,6 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -44,7 +43,7 @@ class S3SeekableByteChannelTest
     public void setup()
             throws IOException
     {
-        fileSystem = FileSystems.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+        fileSystem = s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
     }
 
     @ParameterizedTest
@@ -56,7 +55,7 @@ class S3SeekableByteChannelTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("buck").file("file1");
 
-        S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
+        S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
         S3SeekableByteChannel channel = new S3SeekableByteChannel(file1,
                                                                   EnumSet.of(StandardOpenOption.WRITE,
                                                                              StandardOpenOption.READ), tempFileRequired);
@@ -74,7 +73,7 @@ class S3SeekableByteChannelTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("buck").file("file1");
 
-        S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
+        S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
         S3SeekableByteChannel channel = spy(new S3SeekableByteChannel(file1, EnumSet.of(StandardOpenOption.READ), true));
 
         assertNotNull(channel);
@@ -91,7 +90,7 @@ class S3SeekableByteChannelTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("buck").file("file1");
 
-        S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
+        S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
         S3SeekableByteChannel channel = spy(new S3SeekableByteChannel(file1, EnumSet.of(StandardOpenOption.READ), false));
 
         assertNotNull(channel);
@@ -108,7 +107,7 @@ class S3SeekableByteChannelTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("buck").file("file1");
 
-        S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
+        S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST).getPath("/buck/file1");
 
         S3SeekableByteChannel channel = spy(new S3SeekableByteChannel(file1, EnumSet.of(StandardOpenOption.WRITE), true));
 
@@ -126,7 +125,7 @@ class S3SeekableByteChannelTest
             S3ClientMock client = S3MockFactory.getS3ClientMock();
             client.bucket("buck").file("file1");
 
-            S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
+            S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
                                                .getPath("/buck/file1");
             new S3SeekableByteChannel(file1, EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW), true);
         });
@@ -141,7 +140,7 @@ class S3SeekableByteChannelTest
         final GetObjectRequest request = GetObjectRequest.builder().bucket("buck").key("file2").build();
         doThrow(new RuntimeException("network broken")).when(client).getObject(request);
 
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file2 = (S3Path) fileSystem.getPath("/buck/file2");
 
         final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.READ);
@@ -159,7 +158,7 @@ class S3SeekableByteChannelTest
     {
         // We're expecting an exception here to be thrown
         Exception exception = assertThrows(NoSuchFileException.class, () -> {
-            S3Path file2 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
+            S3Path file2 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
                                                .getPath("/buck/file2");
             S3SeekableByteChannel channel = new S3SeekableByteChannel(file2,
                                                                       EnumSet.of(StandardOpenOption.WRITE,
@@ -199,7 +198,7 @@ class S3SeekableByteChannelTest
 
         try
         {
-            final S3Path file1 = (S3Path) FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
+            final S3Path file1 = (S3Path) s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST)
                                                      .getPath("/buck/file1");
 
             final ByteBuffer buffer = ByteBuffer.allocate(16);
@@ -236,7 +235,7 @@ class S3SeekableByteChannelTest
         
         client.bucket(bucketName).file(fileName);
 
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final String pathStr = String.format("/%s/%s", bucketName, fileName);
         final S3Path file1 = (S3Path) fileSystem.getPath(pathStr);
         final S3SeekableByteChannel channel = spy(new S3SeekableByteChannel(file1, EnumSet.of(StandardOpenOption.WRITE), true));

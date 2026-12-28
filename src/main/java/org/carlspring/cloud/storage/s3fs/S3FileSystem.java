@@ -16,6 +16,7 @@ import java.nio.file.WatchService;
 import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.carlspring.cloud.storage.s3fs.S3Path.PATH_SEPARATOR;
 
@@ -40,6 +41,8 @@ public class S3FileSystem
     private S3FileAttributesCache fileAttributesCache;
 
     private final Properties properties;
+
+    private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public S3FileSystem(final S3FileSystemProvider provider,
                         final String key,
@@ -79,18 +82,31 @@ public class S3FileSystem
         return key;
     }
 
+    /**
+     * Closes this filesystem and removes it from the registry of its provider. Closing an already closed filesystem
+     * has no effect. The {@link S3Client} is not closed.
+     */
     @Override
     public void close()
             throws IOException
     {
-        this.fileAttributesCache.invalidateAll();
-        this.provider.close(this);
+        if (closed.compareAndSet(false, true))
+        {
+            this.fileAttributesCache.invalidateAll();
+            this.provider.deregister(this);
+        }
     }
 
+    /**
+     * Tells whether this filesystem instance is open. A filesystem is open until it is closed, even if it is not
+     * registered with a provider.
+     *
+     * @return {@code true} until this filesystem instance is closed.
+     */
     @Override
     public boolean isOpen()
     {
-        return this.provider.isOpen(this);
+        return !closed.get();
     }
 
     @Override
