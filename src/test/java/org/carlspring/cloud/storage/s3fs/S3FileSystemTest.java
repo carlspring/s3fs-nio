@@ -30,6 +30,10 @@ import software.amazon.awssdk.services.s3.model.GetUrlRequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.carlspring.cloud.storage.s3fs.S3Factory.ACCESS_KEY;
+import static org.carlspring.cloud.storage.s3fs.S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL;
+import static org.carlspring.cloud.storage.s3fs.S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT;
+import static org.carlspring.cloud.storage.s3fs.S3Factory.CACHE_ATTRIBUTES_TTL;
+import static org.carlspring.cloud.storage.s3fs.S3Factory.CACHE_ATTRIBUTES_TTL_DEFAULT;
 import static org.carlspring.cloud.storage.s3fs.S3Factory.CONNECTION_TIMEOUT;
 import static org.carlspring.cloud.storage.s3fs.S3Factory.MAX_CONNECTIONS;
 import static org.carlspring.cloud.storage.s3fs.S3Factory.REGION;
@@ -285,7 +289,7 @@ class S3FileSystemTest
     {
         // create other vars
 
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         S3FileSystem s3fs1 = (S3FileSystem) provider.newFileSystem(URI.create("s3://mirror1.amazon.test/"),
                                                                    buildFakeEnv());
@@ -336,7 +340,7 @@ class S3FileSystemTest
     @Test
     void propertiesMustBePreserved()
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         Map<String, ?> inputProps = buildFakeEnv();
         S3FileSystem s3fs1 = (S3FileSystem) provider.newFileSystem(URI.create("s3://mirror1.amazon.test/"), inputProps);
@@ -345,10 +349,53 @@ class S3FileSystemTest
     }
 
     @Test
+    void cacheTTLsAreReadFromProperties()
+            throws IOException
+    {
+        Properties props = new Properties();
+        props.setProperty(CACHE_ATTRIBUTES_TTL, "30000");
+        props.setProperty(CACHE_ATTRIBUTES_NEGATIVE_TTL, "250");
+
+        try (S3FileSystem s3fs = new S3FileSystem(new S3FileSystemProvider(), null, S3MockFactory.getS3ClientMock(), "mirror1.amazon.test", props))
+        {
+            assertThat(s3fs.getFileAttributesCache().getCacheTTL()).isEqualTo(30000);
+            assertThat(s3fs.getFileAttributesCache().getNegativeCacheTTL()).isEqualTo(250);
+        }
+    }
+
+    @Test
+    void cacheTTLsDefaults()
+            throws IOException
+    {
+        try (S3FileSystem s3fs = new S3FileSystem(new S3FileSystemProvider(), null, S3MockFactory.getS3ClientMock(), "mirror1.amazon.test"))
+        {
+            assertThat(s3fs.getFileAttributesCache().getCacheTTL()).isEqualTo(CACHE_ATTRIBUTES_TTL_DEFAULT);
+            assertThat(s3fs.getFileAttributesCache().getNegativeCacheTTL()).isEqualTo(CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT);
+        }
+    }
+
+    @Test
+    void negativeCacheTTLCanBeOverloadedBySystemProperty()
+    {
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
+        System.setProperty(CACHE_ATTRIBUTES_NEGATIVE_TTL, "250");
+        try
+        {
+            Properties props = new Properties();
+            provider.addEnvProperties(props, null);
+            assertThat(props.getProperty(CACHE_ATTRIBUTES_NEGATIVE_TTL)).isEqualTo("250");
+        }
+        finally
+        {
+            System.clearProperty(CACHE_ATTRIBUTES_NEGATIVE_TTL);
+        }
+    }
+
+    @Test
     void key2Parts()
             throws IOException
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         S3ClientMock amazonClientMock = S3MockFactory.getS3ClientMock();
 
@@ -366,7 +413,7 @@ class S3FileSystemTest
     @Test
     void parts2Key()
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         S3ClientMock amazonClientMock = S3MockFactory.getS3ClientMock();
 
@@ -419,7 +466,7 @@ class S3FileSystemTest
     void createDirectory()
             throws IOException
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
         S3ClientMock amazonClientMock = S3MockFactory.getS3ClientMock();
 
         try (S3FileSystem s3fs = new S3FileSystem(provider, null, amazonClientMock, "mirror1.amazon.test");)
@@ -434,7 +481,7 @@ class S3FileSystemTest
     void createDirectoryWithAttributes()
             throws IOException
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
         S3ClientMock amazonClientMock = S3MockFactory.getS3ClientMock();
 
         try (S3FileSystem s3fs = new S3FileSystem(provider, null, amazonClientMock, "mirror1.amazon.test"))
@@ -456,7 +503,7 @@ class S3FileSystemTest
     void isSameFile()
             throws IOException
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
         S3ClientMock amazonClientMock = S3MockFactory.getS3ClientMock();
 
         try (S3FileSystem s3fs = new S3FileSystem(provider, null, amazonClientMock, "mirror1.amazon.test");)

@@ -3,7 +3,9 @@ package org.carlspring.cloud.storage.s3fs.cache;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.RemovalCause;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.github.benmanes.caffeine.cache.stats.CacheStats;
+import org.carlspring.cloud.storage.s3fs.S3Factory;
 import org.carlspring.cloud.storage.s3fs.S3ObjectId;
 import org.carlspring.cloud.storage.s3fs.S3Path;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
@@ -12,13 +14,13 @@ import org.carlspring.cloud.storage.s3fs.util.S3Utils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletionException;
 
 public class S3FileAttributesCache
 {
@@ -32,13 +34,65 @@ public class S3FileAttributesCache
     // which could cause problems.
     private volatile Cache<String, Optional<S3BasicFileAttributes>> cache;
 
+    private final int cacheTTL;
+
+    private final int negativeCacheTTL;
+
     /**
+     * Uses {@link S3Factory#CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT} (capped at {@code cacheTTL}) as the TTL for
+     * non-existent paths.
+     *
      * @param cacheTTL  TTL in milliseconds
      * @param cacheSize Total cache size.
      */
     public S3FileAttributesCache(int cacheTTL, int cacheSize)
     {
-        this.cache = cacheBuilder(cacheTTL, cacheSize).build();
+        this(cacheTTL, Math.min(S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT, cacheTTL), cacheSize);
+    }
+
+    /**
+     * @param cacheTTL         TTL in milliseconds for existing paths.
+     * @param negativeCacheTTL TTL in milliseconds for non-existent paths ({@code 0} disables caching them).
+     * @param cacheSize        Total cache size.
+     */
+    public S3FileAttributesCache(int cacheTTL, int negativeCacheTTL, int cacheSize)
+    {
+        this(cacheTTL, negativeCacheTTL, cacheSize, null);
+    }
+
+    /**
+     * Allows tests to control the time source of the cache.
+     *
+     * @param ticker the time source to use, or {@code null} for the system ticker.
+     */
+    S3FileAttributesCache(int cacheTTL, int negativeCacheTTL, int cacheSize, Ticker ticker)
+    {
+        this.cacheTTL = cacheTTL;
+        this.negativeCacheTTL = negativeCacheTTL;
+
+        Caffeine<String, Optional<S3BasicFileAttributes>> builder = cacheBuilder(cacheTTL, negativeCacheTTL, cacheSize);
+        if (ticker != null)
+        {
+            builder.ticker(ticker);
+        }
+
+        this.cache = builder.build();
+    }
+
+    /**
+     * @return TTL in milliseconds for cached attributes of existing paths.
+     */
+    public int getCacheTTL()
+    {
+        return cacheTTL;
+    }
+
+    /**
+     * @return TTL in milliseconds for cached non-existent paths.
+     */
+    public int getNegativeCacheTTL()
+    {
+        return negativeCacheTTL;
     }
 
     /**
@@ -90,10 +144,14 @@ public class S3FileAttributesCache
      *
      * @return The {@link S3BasicFileAttributes} or {@link S3PosixFileAttributes} for the given {@link S3Path}. Is null
      * when `attrType` is not {@link BasicFileAttributes}, {@link PosixFileAttributes} or the path does not exist.
+     * Only successful lookups and lookups which determined that the path does not exist are cached.
      *
-     * @throws CompletionException if a checked exception was thrown while loading the value from AWS.
+     * @throws IOException if the attributes could not be retrieved from S3 for any other reason than the path not
+     *                     existing (i.e. access denied, throttling, network failures, etc.). Such failures are
+     *                     not cached.
      */
     public S3BasicFileAttributes get(final S3Path path, final Class<? extends BasicFileAttributes> attrType)
+            throws IOException
     {
         String key = generateCacheKey(path, attrType);
         logger.trace("Get cache for key {}", key);
@@ -246,10 +304,27 @@ public class S3FileAttributesCache
         return cache.stats();
     }
 
+    /**
+     * Uses {@link S3Factory#CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT} (capped at {@code cacheTTL}) as the TTL for
+     * non-existent paths.
+     */
     protected Caffeine<String, Optional<S3BasicFileAttributes>> cacheBuilder(int cacheTTL, int cacheSize)
     {
+        return cacheBuilder(cacheTTL, Math.min(S3Factory.CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT, cacheTTL), cacheSize);
+    }
+
+    /**
+     * @param cacheTTL         TTL in milliseconds for existing paths.
+     * @param negativeCacheTTL TTL in milliseconds for non-existent paths ({@code 0} disables caching them).
+     * @param cacheSize        Total cache size.
+     */
+    protected Caffeine<String, Optional<S3BasicFileAttributes>> cacheBuilder(int cacheTTL,
+                                                                             int negativeCacheTTL,
+                                                                             int cacheSize)
+    {
+        S3FileAttributesCachePolicy policy = new S3FileAttributesCachePolicy(cacheTTL, negativeCacheTTL);
         Caffeine<String, Optional<S3BasicFileAttributes>> builder = Caffeine.newBuilder()
-                                                                            .expireAfter(new S3FileAttributesCachePolicy(cacheTTL));
+                                                                            .expireAfter(policy);
 
         builder.maximumSize(cacheSize);
         builder.recordStats();
@@ -261,7 +336,14 @@ public class S3FileAttributesCache
         return builder;
     }
 
+    /**
+     * Fetches the attributes from S3.
+     *
+     * @return the attributes, or null if the path does not exist (or the attribute type is not supported).
+     * @throws IOException if the attributes could not be retrieved for any other reason than the path not existing.
+     */
     protected S3BasicFileAttributes fetchAttribute(S3Path path, String key)
+            throws IOException
     {
         try
         {
@@ -277,6 +359,8 @@ public class S3FileAttributesCache
         }
         catch (NoSuchFileException e)
         {
+            // Only a genuine "does not exist" is converted (and later cached) as a missing path.
+            // Any other IOException is propagated to the caller and is not cached.
             return null;
         }
     }

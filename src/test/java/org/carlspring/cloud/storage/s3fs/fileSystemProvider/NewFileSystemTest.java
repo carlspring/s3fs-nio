@@ -321,7 +321,7 @@ class NewFileSystemTest
     void closeFileSystemReturnNewFileSystem()
             throws IOException
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         Map<String, ?> env = buildFakeEnv();
 
@@ -339,7 +339,7 @@ class NewFileSystemTest
     @Test
     void createTwoFileSystemThrowError()
     {
-        S3FileSystemProvider provider = new S3FileSystemProvider();
+        S3FileSystemProvider provider = new S3FileSystemProvider(registry);
 
         Map<String, ?> env = buildFakeEnv();
 

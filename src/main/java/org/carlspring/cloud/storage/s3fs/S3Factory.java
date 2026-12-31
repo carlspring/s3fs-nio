@@ -50,6 +50,15 @@ public abstract class S3Factory
     public static final int CACHE_ATTRIBUTES_TTL_DEFAULT = 60000;
 
     /**
+     * Maximum TTL in millis to cache the fact that a path does not exist (a "negative" result). This is kept short so
+     * that objects created by other processes / file system instances become visible quickly, while still
+     * deduplicating the burst of lookups made for the same path within milliseconds. Set to {@code 0} to disable
+     * caching of non-existent paths.
+     */
+    public static final String CACHE_ATTRIBUTES_NEGATIVE_TTL = "s3fs.cache.attributes.negative.ttl";
+    public static final int CACHE_ATTRIBUTES_NEGATIVE_TTL_DEFAULT = 1000;
+
+    /**
      * Total size of {@link S3BasicFileAttributes} and {@link S3PosixFileAttributes} cache.
      */
     public static final String CACHE_ATTRIBUTES_SIZE = "s3fs.cache.attributes.size";

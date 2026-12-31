@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.file.FileSystemNotFoundException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -72,6 +71,27 @@ class NewAsynchronousFileChannelTest
             //then
             assertArrayEquals(bufferRead.array(), buffer.array());
         }
+    }
+
+    @Test
+    void fileChannelReadWriteUploadsContentOnClose()
+            throws IOException, ExecutionException, InterruptedException, TimeoutException
+    {
+        //given
+        client.bucket("bucketA").dir("dir").file("dir/file", "old".getBytes());
+
+        final Path file = createNewS3FileSystem().getPath("/bucketA/dir/file");
+        final byte[] content = "new content".getBytes();
+        final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.READ, StandardOpenOption.WRITE);
+
+        //when
+        try (AsynchronousFileChannel fileChannel = s3fsProvider.newAsynchronousFileChannel(file, options, null))
+        {
+            fileChannel.write(ByteBuffer.wrap(content), 0).get(1, TimeUnit.SECONDS);
+        }
+
+        //then
+        assertArrayEquals(content, Files.readAllBytes(file));
     }
 
     @Test
@@ -301,6 +321,28 @@ class NewAsynchronousFileChannelTest
     }
 
     @Test
+    void fileChannelCreateNewObjectUploadsContentOnClose()
+            throws IOException, ExecutionException, InterruptedException, TimeoutException
+    {
+        //given
+        client.bucket("bucketA").dir("dir");
+
+        final Path file = createNewS3FileSystem().getPath("/bucketA/dir/new-file");
+        final byte[] content = "new content".getBytes();
+        final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+
+        //when
+        try (AsynchronousFileChannel fileChannel = s3fsProvider.newAsynchronousFileChannel(file, options, null))
+        {
+            fileChannel.write(ByteBuffer.wrap(content), 0).get(1, TimeUnit.SECONDS);
+        }
+
+        //then
+        assertTrue(Files.exists(file));
+        assertArrayEquals(content, Files.readAllBytes(file));
+    }
+
+    @Test
     void fileChannelCloseTwice()
             throws IOException
     {
@@ -355,7 +397,7 @@ class NewAsynchronousFileChannelTest
         }
         catch (FileSystemNotFoundException e)
         {
-            return (S3FileSystem) FileSystems.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+            return (S3FileSystem) s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
         }
     }
 }

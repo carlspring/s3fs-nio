@@ -14,7 +14,7 @@ jobs:
   merge-release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/github-script@v9
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         id: release
         with:
           # FYI: `github.rest` exposes `octokit` client.
@@ -82,7 +82,7 @@ jobs:
           npm install -g release-please
           release-please github-release --token=${{ secrets.GITHUB_TOKEN }} --repo-url="${{ github.repository }}"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trigger release deploy
         env:
@@ -92,7 +92,7 @@ jobs:
 
       # Add reaction to the comment
       - name: Add success response
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@ee1792e7f5fa94c6de14b15cce9615664734c35d # v5.0.1
         if: ${{ success() }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -103,7 +103,7 @@ jobs:
             > Success: Action was successful! Check the [logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
 
       - name: Add failure response
-        uses: peter-evans/create-or-update-comment@v5
+        uses: peter-evans/create-or-update-comment@ee1792e7f5fa94c6de14b15cce9615664734c35d # v5.0.1
         if: ${{ failure() }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

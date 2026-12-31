@@ -39,6 +39,7 @@ nav = [
   ] },
   { "Reference" = [
     { "Configuration Options" = "reference/configuration-options.md" },
+    { "Filesystem Registries" = "reference/filesystem-registries.md" },
     { "Examples" = [
       { "Basic Example" = "reference/examples/basic-example.md" },
       { "MINA Example" = "reference/examples/mina-example.md" },

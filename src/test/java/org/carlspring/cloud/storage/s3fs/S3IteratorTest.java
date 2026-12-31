@@ -1,13 +1,15 @@
 package org.carlspring.cloud.storage.s3fs;
 
+import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
+import org.carlspring.cloud.storage.s3fs.cache.S3FileAttributesCache;
 import org.carlspring.cloud.storage.s3fs.util.MockBucket;
 import org.carlspring.cloud.storage.s3fs.util.S3ClientMock;
 import org.carlspring.cloud.storage.s3fs.util.S3MockFactory;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.FileSystems;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -17,7 +19,9 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -25,7 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -44,12 +51,12 @@ class S3IteratorTest
     public void prepare()
             throws IOException
     {
-        provider = spy(new S3FileSystemProvider());
+        provider = spy(new S3FileSystemProvider(registry));
 
         doReturn(new Properties()).when(provider).loadAmazonProperties();
         doReturn(false).when(provider).overloadPropertiesWithSystemEnv(any(Properties.class), anyString());
 
-        FileSystems.newFileSystem(endpoint, null);
+        provider.newFileSystem(endpoint, null);
 
         reset(S3MockFactory.getS3ClientMock());
     }
@@ -61,7 +68,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").dir("dir").file("dir/file1");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -75,7 +82,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").dir("dir2").file("dir2/file1", "dir2/file2");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir2");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -89,7 +96,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").dir("dir2").file("dir2/dir2-file", "dir2-file2");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir2");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -107,7 +114,7 @@ class S3IteratorTest
                                                                                          "dir/dir2/file",
                                                                                          "dir/dir2/dir3/file");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -124,7 +131,7 @@ class S3IteratorTest
                                                                                                          "dir2/dir3",
                                                                                                          "dir4");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -138,7 +145,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").file("file1");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "file1");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -152,7 +159,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").dir("dir");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -166,7 +173,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").file("file1", "file2", "file3");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -180,7 +187,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").file("file1", "file2", "file3");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -207,7 +214,7 @@ class S3IteratorTest
                                       "directory1/file1.2",
                                       "directory1/file1.3").dir("directory1");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -221,7 +228,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").file("directory1/file1.1", "directory1/file1.2", "directory1/file1.3");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA/directory1");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -242,7 +249,7 @@ class S3IteratorTest
                                       "dir/subdir/subberdir/file1.2",
                                       "dir/subdir/subberdir/file1.3");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA/dir/subdir");
         S3Iterator iterator = new S3Iterator(path, true);
 
@@ -281,7 +288,7 @@ class S3IteratorTest
             filesNameExpected[i] = name.toString();
         }
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketD");
         S3Iterator iterator = new S3Iterator(path);
 
@@ -297,7 +304,7 @@ class S3IteratorTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.bucket("bucketA").dir("dir").file("dir/file1");
 
-        S3FileSystem s3FileSystem = (S3FileSystem) FileSystems.getFileSystem(endpoint);
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
         S3Path path = s3FileSystem.getPath("/bucketA", "dir");
 
         S3Iterator iterator = new S3Iterator(path);
@@ -306,6 +313,43 @@ class S3IteratorTest
         Exception exception = assertThrows(UnsupportedOperationException.class, iterator::remove);
 
         assertNotNull(exception);
+    }
+
+    @Test
+    void iteratorCachesSubDirectoriesWithoutReadingThem()
+            throws IOException
+    {
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").dir("dir", "dir/sub1", "dir/sub2").file("dir/sub1/file", "dir/sub2/file", "dir/file");
+
+        // Credentials which may list the bucket, but not read the objects (e.g. s3:ListBucket without s3:GetObject).
+        final S3Exception accessDenied = (S3Exception) S3Exception.builder()
+                                                                  .message("Access Denied")
+                                                                  .statusCode(403)
+                                                                  .build();
+        doThrow(accessDenied).when(client)
+                             .headObject(argThat((HeadObjectRequest request) -> request != null &&
+                                                                                request.key().startsWith("dir/sub")));
+
+        S3FileSystem s3FileSystem = provider.getFileSystem(endpoint);
+        S3Path path = s3FileSystem.getPath("/bucketA", "dir");
+
+        List<Path> children = new ArrayList<>();
+        new S3Iterator(path).forEachRemaining(children::add);
+
+        assertIterator(children.iterator(), "sub1", "sub2", "file");
+
+        // The common prefixes are known to be directories from the listing itself - they must be cached as such,
+        // without reading them (no HEAD request per sub-directory).
+        S3FileAttributesCache cache = s3FileSystem.getFileAttributesCache();
+        for (Path child : children.subList(0, 2))
+        {
+            S3BasicFileAttributes attrs = cache.get((S3Path) child, BasicFileAttributes.class);
+            assertNotNull(attrs, child + " must be cached");
+            assertTrue(attrs.isDirectory(), child + " must be a directory");
+        }
+        verify(client, never()).headObject(argThat((HeadObjectRequest request) -> request != null &&
+                                                                                   request.key().startsWith("dir/sub")));
     }
 
     private void assertIterator(Iterator<Path> iterator, final String... files)

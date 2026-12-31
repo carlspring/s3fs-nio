@@ -15,7 +15,7 @@ jobs:
       github.event.issue.pull_request
     steps:
       - name: Slash Command Dispatch
-        uses: peter-evans/slash-command-dispatch@v5
+        uses: peter-evans/slash-command-dispatch@ad5895abeb40d2d987cb86ec89aecdb9aa68ade6 # v5.0.4
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           config: >

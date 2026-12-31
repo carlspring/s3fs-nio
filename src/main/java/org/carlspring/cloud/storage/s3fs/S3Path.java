@@ -3,6 +3,7 @@ package org.carlspring.cloud.storage.s3fs;
 import org.carlspring.cloud.storage.s3fs.attribute.S3BasicFileAttributes;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -848,7 +849,14 @@ public class S3Path
         return encoded.toString();
     }
 
+    /**
+     * Shortcut to getFileAttributesCache().get(this, type)
+     *
+     * @return the attributes, or null if the path does not exist.
+     * @throws IOException if the attributes could not be retrieved (i.e. access denied, network failure, etc.)
+     */
     public S3BasicFileAttributes getFileAttributes(Class<? extends BasicFileAttributes> type)
+            throws IOException
     {
         return fileAttributesCache.get(this, type);
     }

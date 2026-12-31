@@ -25,6 +25,7 @@ import software.amazon.awssdk.utils.StringUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.net.URI;
 import java.nio.channels.AsynchronousFileChannel;
@@ -33,9 +34,6 @@ import java.nio.file.*;
 import java.nio.file.attribute.*;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.*;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 
 import static com.google.common.collect.Sets.difference;
@@ -81,11 +79,10 @@ public class S3FileSystemProvider
 
     public static final String S3_FACTORY_CLASS = "s3fs.amazon.s3.factory.class";
 
-    private volatile static ConcurrentMap<String, S3FileSystem> fileSystems = new ConcurrentHashMap<>();
-
     private static final List<String> PROPS_TO_OVERLOAD = Arrays.asList(ACCESS_KEY,
                                                                         SECRET_KEY,
                                                                         CACHE_ATTRIBUTES_TTL,
+                                                                        CACHE_ATTRIBUTES_NEGATIVE_TTL,
                                                                         CACHE_ATTRIBUTES_SIZE,
                                                                         REQUEST_METRIC_COLLECTOR_CLASS,
                                                                         CONNECTION_TIMEOUT,
@@ -126,6 +123,46 @@ public class S3FileSystemProvider
 
     private final S3Utils s3Utils = new S3Utils();
 
+    private final S3FileSystemRegistry registry;
+
+    /**
+     * Creates a provider that uses the process-wide {@link S3FileSystemRegistry#shared() shared registry}.
+     * <p>
+     * This constructor is used by {@link java.util.ServiceLoader} and therefore by {@link FileSystems}. Filesystems
+     * created through any provider that uses the shared registry are visible to all of them, and to
+     * {@link Paths#get(URI)} and {@link FileSystems#getFileSystem(URI)}.
+     * </p>
+     */
+    public S3FileSystemProvider()
+    {
+        this(S3FileSystemRegistry.shared());
+    }
+
+    /**
+     * Creates a provider that keeps its filesystems in the given registry. Use a new {@link S3FileSystemRegistry} to
+     * isolate the filesystems of this provider from the rest of the application.
+     * <p>
+     * Filesystems in a registry other than the {@link S3FileSystemRegistry#shared() shared} one can't be found through
+     * {@link Paths#get(URI)} or {@link FileSystems#getFileSystem(URI)}; obtain paths from the filesystem instead.
+     * </p>
+     *
+     * @param registry the registry to keep the filesystems of this provider in.
+     */
+    public S3FileSystemProvider(S3FileSystemRegistry registry)
+    {
+        this.registry = Objects.requireNonNull(registry, "registry must not be null");
+    }
+
+    /**
+     * Returns the registry this provider keeps its filesystems in.
+     *
+     * @return the registry of this provider.
+     */
+    public S3FileSystemRegistry getRegistry()
+    {
+        return registry;
+    }
+
     @Override
     public String getScheme()
     {
@@ -145,23 +182,58 @@ public class S3FileSystemProvider
 
         // try to get the filesystem by the key
         String key = getFileSystemKey(uri, props);
-        if (fileSystems.containsKey(key))
+        if (registry.contains(key))
         {
-            String safeName = uri.getScheme() + "://";
-            String userInfo = uri.getUserInfo();
-            if(userInfo != null) {
-                safeName += uri.getUserInfo().split(":")[0] + ":__REDACTED__@";
-            }
-            safeName += uri.getHost() + (uri.getPort() > -1 ? ":" + uri.getPort() : "" ) + uri.getPath();
-            throw new FileSystemAlreadyExistsException("File system " + safeName + " already exists");
+            throw fileSystemAlreadyExists(uri);
         }
 
         // create the filesystem with the final properties, store and return
         S3FileSystem fileSystem = createFileSystem(uri, props);
 
-        fileSystems.put(fileSystem.getKey(), fileSystem);
+        if (registry.putIfAbsent(fileSystem) != null)
+        {
+            // Another thread registered a filesystem with the same key in the meantime.
+            closeClientQuietly(fileSystem);
+            throw fileSystemAlreadyExists(uri);
+        }
 
         return fileSystem;
+    }
+
+    private static FileSystemAlreadyExistsException fileSystemAlreadyExists(URI uri)
+    {
+        return new FileSystemAlreadyExistsException("File system " + toSafeName(uri) + " already exists");
+    }
+
+    /**
+     * Returns the URI without the secret key, for use in messages.
+     */
+    private static String toSafeName(URI uri)
+    {
+        String safeName = uri.getScheme() + "://";
+        String userInfo = uri.getUserInfo();
+        if (userInfo != null)
+        {
+            safeName += userInfo.split(":")[0] + ":__REDACTED__@";
+        }
+        safeName += uri.getHost() + (uri.getPort() > -1 ? ":" + uri.getPort() : "") + uri.getPath();
+
+        return safeName;
+    }
+
+    /**
+     * Closes the S3 client of a filesystem that lost a registration race and was never registered.
+     */
+    private static void closeClientQuietly(S3FileSystem fileSystem)
+    {
+        try
+        {
+            fileSystem.getClient().close();
+        }
+        catch (RuntimeException e)
+        {
+            LOGGER.warn("Failed to close the S3 client of an unregistered filesystem", e);
+        }
     }
 
     private void validateProperties(Properties props)
@@ -394,12 +466,27 @@ public class S3FileSystemProvider
 
         String key = this.getFileSystemKey(uri, props); // s3fs.access.key is part of the key here.
 
-        if (fileSystems.containsKey(key))
+        S3FileSystem fileSystem = registry.get(key);
+        if (fileSystem != null)
         {
-            return fileSystems.get(key);
+            return fileSystem;
         }
 
-        return newFileSystem(uri, env);
+        try
+        {
+            return newFileSystem(uri, env);
+        }
+        catch (FileSystemAlreadyExistsException e)
+        {
+            // Another thread created the filesystem in the meantime.
+            fileSystem = registry.get(key);
+            if (fileSystem != null)
+            {
+                return fileSystem;
+            }
+
+            throw e;
+        }
     }
 
     @Override
@@ -409,9 +496,10 @@ public class S3FileSystemProvider
 
         String key = this.getFileSystemKey(uri);
 
-        if (fileSystems.containsKey(key))
+        S3FileSystem fileSystem = registry.get(key);
+        if (fileSystem != null)
         {
-            return fileSystems.get(key);
+            return fileSystem;
         }
         else
         {
@@ -562,7 +650,7 @@ public class S3FileSystemProvider
                                                   final boolean create,
                                                   final boolean createNew,
                                                   final boolean truncateExisting)
-            throws FileAlreadyExistsException, NoSuchFileException
+            throws IOException
     {
         if (!(create && truncateExisting))
         {
@@ -637,10 +725,9 @@ public class S3FileSystemProvider
         }
 
         // create bucket if necessary
-        final Bucket bucket = s3Path.getFileStore().getBucket();
         final String bucketName = s3Path.getBucketName();
 
-        if (bucket == null)
+        if (!s3Path.getFileStore().hasBucket())
         {
             final CreateBucketRequest request = CreateBucketRequest.builder()
                                                                    .bucket(bucketName)
@@ -889,7 +976,7 @@ public class S3FileSystemProvider
 
         if (!exists(s3Path))
         {
-            throw new NoSuchFileException(toString());
+            throw new NoSuchFileException(s3Path.toString());
         }
 
         if (modes.length > 0)
@@ -935,22 +1022,15 @@ public class S3FileSystemProvider
                                                             LinkOption... options)
             throws IOException
     {
-        try
+        S3Path s3Path = toS3Path(path);
+        if (type == BasicFileAttributes.class || type == S3BasicFileAttributes.class ||
+            type == PosixFileAttributes.class || type == S3PosixFileAttributes.class)
         {
-            S3Path s3Path = toS3Path(path);
-            if (type == BasicFileAttributes.class || type == S3BasicFileAttributes.class ||
-                type == PosixFileAttributes.class || type == S3PosixFileAttributes.class)
-            {
-                S3BasicFileAttributes attrs = s3Path.getFileAttributesCache().get(s3Path, type);
-                if(attrs == null) {
-                    throw new NoSuchFileException(path.toString());
-                }
-                return type.cast(attrs);
+            S3BasicFileAttributes attrs = s3Path.getFileAttributesCache().get(s3Path, type);
+            if(attrs == null) {
+                throw new NoSuchFileException(path.toString());
             }
-        }
-        catch (CompletionException e)
-        {
-            throw new IOException(e);
+            return type.cast(attrs);
         }
 
         throw new UnsupportedOperationException(format("only %s or %s supported",
@@ -1111,9 +1191,12 @@ public class S3FileSystemProvider
      * check that the paths exists or not
      *
      * @param path S3Path
-     * @return true if exists
+     * @return true if exists, false if it does not exist
+     * @throws IOException if it could not be determined whether the path exists (i.e. access denied, network failure,
+     *                     etc.)
      */
     boolean exists(S3Path path)
+            throws IOException
     {
         S3Path s3Path = toS3Path(path);
 
@@ -1123,27 +1206,41 @@ public class S3FileSystemProvider
         return attrs != null;
     }
 
+    /**
+     * Closes the filesystem. Same as {@link S3FileSystem#close()}: the filesystem is marked as closed and removed from
+     * the registry of this provider. A different filesystem registered under the same key is not removed.
+     *
+     * @param fileSystem the filesystem to close.
+     */
     public void close(S3FileSystem fileSystem)
     {
-        if (fileSystem.getKey() != null && fileSystems.containsKey(fileSystem.getKey()))
+        try
         {
-            fileSystem.getFileAttributesCache().invalidateAll();
-            fileSystems.remove(fileSystem.getKey());
+            fileSystem.close();
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException(e);
         }
     }
 
-    public boolean isOpen(S3FileSystem s3FileSystem)
+    /**
+     * Removes the filesystem from the registry of this provider. Called by {@link S3FileSystem#close()}.
+     */
+    void deregister(S3FileSystem fileSystem)
     {
-        return fileSystems.containsKey(s3FileSystem.getKey());
+        registry.remove(fileSystem);
     }
 
     /**
-     * only 4 testing
+     * Checks whether the filesystem is open. Same as {@link S3FileSystem#isOpen()}.
+     *
+     * @param s3FileSystem the filesystem.
+     * @return {@code true} if the filesystem has not been closed.
      */
-
-    protected static ConcurrentMap<String, S3FileSystem> getFilesystems()
+    public boolean isOpen(S3FileSystem s3FileSystem)
     {
-        return fileSystems;
+        return s3FileSystem.isOpen();
     }
 
 }
