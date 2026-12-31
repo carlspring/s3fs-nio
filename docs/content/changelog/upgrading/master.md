@@ -12,3 +12,19 @@
 * `S3OutputStream#close()` now always leaves the stream closed, even if it throws. A multipart upload that could not be
   completed is aborted.
 
+## Filesystem registry
+
+* Open filesystems are now kept in an `S3FileSystemRegistry` instead of a static map in `S3FileSystemProvider`.
+  `new S3FileSystemProvider()` uses the shared `S3FileSystemRegistry.shared()`, so existing code behaves as before.
+  The new `S3FileSystemProvider(S3FileSystemRegistry)` constructor gives a provider its own, isolated registry (see
+  [Filesystem Registries](../../reference/filesystem-registries.md)).
+* `S3FileSystem.isOpen()` now reflects the instance: it returns `false` after that instance is closed, even if a new
+  filesystem with the same key has been created. Before, it only checked whether some filesystem with the same key
+  was registered.
+* Closing a filesystem only removes that instance from the registry. Before, closing an old instance also removed a
+  newer filesystem with the same key.
+* Concurrent `newFileSystem()` calls for the same key no longer replace each other's filesystem: one call succeeds and
+  the others throw `FileSystemAlreadyExistsException`. The S3 clients of the filesystems that were not registered are
+  closed.
+* The `protected static S3FileSystemProvider#getFilesystems()` test hook was removed. Use
+  `S3FileSystemRegistry#fileSystems()` instead.
