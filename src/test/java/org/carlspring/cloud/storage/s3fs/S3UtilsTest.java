@@ -8,7 +8,6 @@ import org.carlspring.cloud.storage.s3fs.util.S3Utils;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardOpenOption;
@@ -49,7 +48,7 @@ class S3UtilsTest
     public void setup()
             throws IOException
     {
-        fileSystem = FileSystems.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+        fileSystem = s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
 
         final S3ClientMock client = S3MockFactory.getS3ClientMock();
 

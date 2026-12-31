@@ -13,7 +13,6 @@ import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystem;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -69,7 +68,7 @@ class S3FileChannelTest
             throws IOException
     {
         s3fsProvider = getS3fsProvider();
-        fileSystem = FileSystems.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
+        fileSystem = s3fsProvider.newFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST, null);
 
         reset(client);
 
@@ -89,7 +88,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
         final ByteBuffer buffer = ByteBuffer.allocate(10);
@@ -113,7 +112,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
         final ByteBuffer buffer = ByteBuffer.allocate(10);
@@ -138,7 +137,7 @@ class S3FileChannelTest
             throws IOException, InterruptedException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -182,7 +181,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -217,7 +216,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
         final String content = "hello";
@@ -241,7 +240,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
         final String content = "hello";
@@ -267,7 +266,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
         int expected = 0;
@@ -292,7 +291,7 @@ class S3FileChannelTest
             throws IOException, InterruptedException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
 
@@ -339,7 +338,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
 
@@ -374,7 +373,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
         final ByteBuffer byteBuffer = ByteBuffer.allocate(10);
@@ -396,7 +395,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -416,7 +415,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final String content = "hello";
         final ByteBuffer buffer = ByteBuffer.wrap(content.getBytes());
@@ -464,7 +463,7 @@ class S3FileChannelTest
     void alreadyExists()
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> options = EnumSet.of(StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW);
 
@@ -484,7 +483,7 @@ class S3FileChannelTest
         final GetObjectRequest request = GetObjectRequest.builder().bucket("buck").key("file2").build();
         doThrow(new RuntimeException("network broken")).when(client).getObject(request);
 
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file2 = (S3Path) fileSystem.getPath("/buck/file2");
 
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
@@ -503,7 +502,7 @@ class S3FileChannelTest
             throws SecurityException, IllegalArgumentException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file2 = (S3Path) fileSystem.getPath("/buck/file2");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
 
@@ -581,7 +580,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -626,7 +625,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -694,7 +693,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -722,7 +721,7 @@ class S3FileChannelTest
             throws IOException, ExecutionException, InterruptedException, TimeoutException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> readOption = EnumSet.of(StandardOpenOption.READ);
 
@@ -764,7 +763,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> createOption = EnumSet.of(StandardOpenOption.CREATE);
 
@@ -784,7 +783,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> createOption = EnumSet.of(StandardOpenOption.CREATE);
 
@@ -802,7 +801,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final long expected = Files.size(file1);
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
@@ -823,7 +822,7 @@ class S3FileChannelTest
             throws IOException
     {
         //given
-        final FileSystem fileSystem = FileSystems.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
+        final FileSystem fileSystem = s3fsProvider.getFileSystem(S3EndpointConstant.S3_GLOBAL_URI_TEST);
         final S3Path file1 = (S3Path) fileSystem.getPath("/buck/file1");
         final EnumSet<StandardOpenOption> writeOption = EnumSet.of(StandardOpenOption.WRITE);
         long expected = 1;

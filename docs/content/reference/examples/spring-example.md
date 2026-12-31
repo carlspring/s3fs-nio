@@ -70,6 +70,14 @@ Now you can inject in any spring component:
 private FileSystem s3FileSystem;
 ```
 
+## Isolated Filesystems
+
+The example above uses the shared filesystem registry, so only one filesystem per endpoint and access key can be open
+in the JVM. A second application context that creates the same filesystem (for example a cached test context) gets a
+`FileSystemAlreadyExistsException`. To give each context its own filesystems, create an `S3FileSystemProvider` with its
+own `S3FileSystemRegistry`. See [Filesystem Registries] for an example.
+
 [<--# Links -->]: #
 [Basic Example]: ./basic-example.md
 [Configuration Options]: ../configuration-options.md
+[Filesystem Registries]: ../filesystem-registries.md

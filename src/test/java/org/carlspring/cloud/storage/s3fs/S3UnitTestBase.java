@@ -20,6 +20,11 @@ import static org.mockito.Mockito.spy;
 public abstract class S3UnitTestBase extends BaseTest
 {
 
+    /**
+     * The isolated registry of {@link #s3fsProvider}; a new one is created for every test.
+     */
+    protected S3FileSystemRegistry registry;
+
     protected S3FileSystemProvider s3fsProvider;
 
     protected FileSystem fileSystem;
@@ -37,7 +42,8 @@ public abstract class S3UnitTestBase extends BaseTest
     @BeforeEach
     public void setupS3fsProvider()
     {
-        s3fsProvider = spy(new S3FileSystemProvider());
+        registry = new S3FileSystemRegistry();
+        s3fsProvider = spy(new S3FileSystemProvider(registry));
 
         // stub the possibility to add system envs var
         doReturn(false).when(s3fsProvider).overloadPropertiesWithSystemEnv(any(Properties.class), anyString());
@@ -50,16 +56,27 @@ public abstract class S3UnitTestBase extends BaseTest
         S3ClientMock client = S3MockFactory.getS3ClientMock();
         client.close();
 
-        for (S3FileSystem s3FileSystem : S3FileSystemProvider.getFilesystems().values())
+        closeQuietly(registry);
+
+        // Tests that exercise the JDK entry points (FileSystems.*, Paths.get(URI)) go through the installed provider,
+        // which uses the shared registry. Close those filesystems too, so they don't leak into other tests.
+        closeQuietly(S3FileSystemRegistry.shared());
+    }
+
+    private static void closeQuietly(S3FileSystemRegistry registry)
+    {
+        if (registry == null)
         {
-            try
-            {
-                s3FileSystem.close();
-            }
-            catch (Exception e)
-            {
-                //ignore
-            }
+            return;
+        }
+
+        try
+        {
+            registry.close();
+        }
+        catch (Exception e)
+        {
+            //ignore
         }
     }
 
