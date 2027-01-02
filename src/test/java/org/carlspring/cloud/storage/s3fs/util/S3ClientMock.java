@@ -283,12 +283,22 @@ public class S3ClientMock
     public CopyObjectResponse copyObject(final CopyObjectRequest copyObjectRequest)
             throws AwsServiceException, SdkClientException
     {
-        final String source = copyObjectRequest.copySource();
-        final String[] sources = source.split("%2F", 2);
         try
         {
-            final String sourceBucketName = decode(sources[0]);
-            final String sourceKey = decode(sources[1]);
+            final String sourceBucketName;
+            final String sourceKey;
+            if (copyObjectRequest.sourceBucket() != null)
+            {
+                sourceBucketName = copyObjectRequest.sourceBucket();
+                sourceKey = copyObjectRequest.sourceKey();
+            }
+            else
+            {
+                // Legacy copySource(String): S3 percent-decodes it, and a '+' is a literal plus sign, not a space
+                final String[] sources = decode(copyObjectRequest.copySource().replace("+", "%2B")).split("/", 2);
+                sourceBucketName = sources[0];
+                sourceKey = sources[1];
+            }
 
             final String destinationBucketName = copyObjectRequest.destinationBucket();
             final String destinationKey = copyObjectRequest.destinationKey();

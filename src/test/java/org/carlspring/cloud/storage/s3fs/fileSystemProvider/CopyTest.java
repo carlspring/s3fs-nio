@@ -16,6 +16,10 @@ import java.nio.file.StandardCopyOption;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -55,6 +59,31 @@ class CopyTest
 
         // assertions
         assertTrue(Files.exists(fileDest));
+        assertArrayEquals(content.getBytes(), Files.readAllBytes(fileDest));
+    }
+
+    @Test
+    void copyKeyWithSpecialCharacters()
+            throws IOException
+    {
+        final String content = "special-content";
+
+        // fixtures
+        S3ClientMock client = S3MockFactory.getS3ClientMock();
+        client.bucket("bucketA").dir("dir").file("dir/a b+c.txt", content.getBytes());
+
+        // act
+        FileSystem fs = createNewS3FileSystem();
+        Path file = fs.getPath("/bucketA", "dir", "a b+c.txt");
+        Path fileDest = fs.getPath("/bucketA", "dir", "copy.txt");
+
+        s3fsProvider.copy(file, fileDest, StandardCopyOption.REPLACE_EXISTING);
+
+        // assertions
+        ArgumentCaptor<CopyObjectRequest> captor = ArgumentCaptor.forClass(CopyObjectRequest.class);
+        verify(client, atLeastOnce()).copyObject(captor.capture());
+        assertEquals("bucketA", captor.getValue().sourceBucket());
+        assertEquals("dir/a b+c.txt", captor.getValue().sourceKey());
         assertArrayEquals(content.getBytes(), Files.readAllBytes(fileDest));
     }
 
